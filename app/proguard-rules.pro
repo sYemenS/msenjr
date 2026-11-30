@@ -1,5 +1,5 @@
 # =============================================================================
-# ProGuard / R8 Rules for خطابات الوطن العربي (Release Minification & Shrinking)
+# ProGuard / R8 Rules for خطابات الوطن العربي (Fast Release Minification)
 # =============================================================================
 
 # Preserve stack trace metadata, annotations, and generic signatures
@@ -28,57 +28,20 @@
 -dontwarn androidx.room.paging.**
 
 # =============================================================================
-# Moshi & Moshi Kotlin Codegen
+# OkHttp / Okio
 # =============================================================================
--keep class com.squareup.moshi.** { *; }
--keep @com.squareup.moshi.JsonClass class * { *; }
--keepclassmembers class * {
-    @com.squareup.moshi.Json <fields>;
-    @com.squareup.moshi.FromJson <methods>;
-    @com.squareup.moshi.ToJson <methods>;
-}
--keep class * extends com.squareup.moshi.JsonAdapter {
-    public <init>(com.squareup.moshi.Moshi);
-    public <init>(com.squareup.moshi.Moshi, java.lang.reflect.Type[]);
-}
--keep class **JsonAdapter { *; }
--dontwarn com.squareup.moshi.**
-
-# =============================================================================
-# Retrofit & OkHttp / Okio
-# =============================================================================
--keep class retrofit2.** { *; }
--keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
--keepclasseswithmembers class * {
-    @retrofit2.http.* <methods>;
-}
--keep interface * {
-    @retrofit2.http.* <methods>;
-}
--keepclassmembers,allowshrinking,allowobfuscation interface * {
-    @retrofit2.http.* <methods>;
-}
--dontwarn retrofit2.**
--dontwarn kotlin.Unit
--dontwarn javax.annotation.**
--dontwarn org.codehaus.mojo.animal_sniffer.IgnoreJRERequirement
-
--keep class okhttp3.** { *; }
--keep interface okhttp3.** { *; }
--keep class okio.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+-dontwarn javax.annotation.**
+-dontwarn org.codehaus.mojo.animal_sniffer.IgnoreJRERequirement
 
 # =============================================================================
-# Firebase (Firestore, Auth, App Check, AI Logic) & Google Play Services
+# Firebase (Firestore & Auth) - consumer AAR rules already cover internals;
+# keep custom Firestore annotated members only so R8 shrinks fast & cleanly.
 # =============================================================================
--keep class com.google.firebase.** { *; }
--keep class com.google.firestore.** { *; }
--keep class com.google.android.gms.** { *; }
--keep class com.google.protobuf.** { *; }
 -keepclassmembers class * {
     @com.google.firebase.firestore.* <fields>;
     @com.google.firebase.firestore.* <methods>;
@@ -113,5 +76,4 @@
 -keepclassmembernames class kotlinx.** {
     volatile <fields>;
 }
--keep class kotlinx.coroutines.** { *; }
 -dontwarn kotlinx.coroutines.**
