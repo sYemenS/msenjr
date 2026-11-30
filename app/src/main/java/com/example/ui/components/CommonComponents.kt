@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +79,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.model.ListingWithMatchmaker
 import com.example.data.model.MatchmakerEntity
 import com.example.data.model.formatShortCountryName
@@ -250,6 +252,43 @@ fun VerifiedBadge(modifier: Modifier = Modifier) {
     )
 }
 
+private fun calculateInSampleSize(
+    outWidth: Int,
+    outHeight: Int,
+    maxDimensionPx: Int
+): Int {
+    var inSampleSize = 1
+    if (outHeight > maxDimensionPx || outWidth > maxDimensionPx) {
+        val halfHeight = outHeight / 2
+        val halfWidth = outWidth / 2
+        while ((halfHeight / inSampleSize) >= maxDimensionPx || (halfWidth / inSampleSize) >= maxDimensionPx) {
+            inSampleSize *= 2
+        }
+    }
+    return inSampleSize.coerceAtLeast(1)
+}
+
+private fun decodeSampledBitmapFromBytes(
+    bytes: ByteArray,
+    maxDimensionPx: Int = 512
+): Bitmap? {
+    val bounds = BitmapFactory.Options().apply {
+        inJustDecodeBounds = true
+    }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+    val sampleSize = calculateInSampleSize(
+        outWidth = bounds.outWidth,
+        outHeight = bounds.outHeight,
+        maxDimensionPx = maxDimensionPx
+    )
+    val decodeOptions = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+    }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
+}
+
 @Composable
 fun MatchmakerAvatar(
     fullName: String,
@@ -260,6 +299,11 @@ fun MatchmakerAvatar(
     initialsCount: Int = 2,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val targetSizePx = remember(size, density) {
+        with(density) { size.roundToPx() }.coerceIn(64, 512)
+    }
     val cleanAvatar = remember(avatarUrl) { avatarUrl.trim() }
     val initials = remember(fullName, initialsCount) {
         fullName.take(initialsCount).ifBlank { "خ" }
@@ -295,7 +339,7 @@ fun MatchmakerAvatar(
             try {
                 val base64Part = cleanAvatar.substringAfter("base64,", cleanAvatar)
                 val bytes = Base64.decode(base64Part, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                decodeSampledBitmapFromBytes(bytes, maxDimensionPx = 512)?.asImageBitmap()
             } catch (_: Exception) {
                 null
             }
@@ -326,6 +370,13 @@ fun MatchmakerAvatar(
                 )
             }
             isNetworkOrUriAvatar -> {
+                val imageRequest = remember(cleanAvatar, targetSizePx, context) {
+                    ImageRequest.Builder(context)
+                        .data(cleanAvatar)
+                        .crossfade(true)
+                        .size(targetSizePx)
+                        .build()
+                }
                 Text(
                     text = initials,
                     color = PastelPrimaryText,
@@ -333,7 +384,7 @@ fun MatchmakerAvatar(
                     fontWeight = FontWeight.Bold
                 )
                 AsyncImage(
-                    model = cleanAvatar,
+                    model = imageRequest,
                     contentDescription = fullName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -356,19 +407,26 @@ fun MatchmakerAvatar(
 fun encodeImageUriToBase64(context: Context, uri: Uri): String? {
     return try {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-        val original = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val original = decodeSampledBitmapFromBytes(bytes, maxDimensionPx = 512) ?: return null
         val minDim = minOf(original.width, original.height)
         val startX = (original.width - minDim) / 2
         val startY = (original.height - minDim) / 2
         val cropped = Bitmap.createBitmap(original, startX, startY, minDim, minDim)
+        if (cropped != original) {
+            original.recycle()
+        }
         val targetSize = 240
         val scaled = if (minDim > targetSize) {
             Bitmap.createScaledBitmap(cropped, targetSize, targetSize, true)
         } else {
             cropped
         }
+        if (scaled != cropped) {
+            cropped.recycle()
+        }
         val output = ByteArrayOutputStream()
         scaled.compress(Bitmap.CompressFormat.JPEG, 78, output)
+        scaled.recycle()
         val base64Str = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
         "data:image/jpeg;base64,$base64Str"
     } catch (_: Exception) {

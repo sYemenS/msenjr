@@ -57,7 +57,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1099,13 +1103,18 @@ fun CreateMatchmakerDialog(
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
 
+    val scope = rememberCoroutineScope()
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            val base64 = encodeImageUriToBase64(context, uri)
-            if (!base64.isNullOrBlank()) {
-                avatarUrl = base64
+            scope.launch(Dispatchers.IO) {
+                val base64 = encodeImageUriToBase64(context, uri)
+                if (!base64.isNullOrBlank()) {
+                    withContext(Dispatchers.Main) {
+                        avatarUrl = base64
+                    }
+                }
             }
         }
     }
@@ -1490,13 +1499,18 @@ fun EditMatchmakerDialog(
     var username by remember(matchmaker.id) { mutableStateOf(matchmaker.username) }
     var password by remember(matchmaker.id) { mutableStateOf(matchmaker.password) }
 
+    val scope = rememberCoroutineScope()
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            val base64 = encodeImageUriToBase64(context, uri)
-            if (!base64.isNullOrBlank()) {
-                avatarUrl = base64
+            scope.launch(Dispatchers.IO) {
+                val base64 = encodeImageUriToBase64(context, uri)
+                if (!base64.isNullOrBlank()) {
+                    withContext(Dispatchers.Main) {
+                        avatarUrl = base64
+                    }
+                }
             }
         }
     }

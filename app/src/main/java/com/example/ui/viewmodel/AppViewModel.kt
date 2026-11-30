@@ -1225,7 +1225,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val conv = messagingDao.getConversationById(convId) ?: return@launch
             val isParticipantOne = conv.visitorUid == identity.uid
             val receiverId = if (isParticipantOne) {
@@ -1518,7 +1518,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     .sortedBy { it.createdAtMillis }
                 onSent()
 
-                val sendResult = SupabaseSyncManager.sendPublicChatMessage(optimisticMessage)
+                val sendResult = withContext(Dispatchers.IO) {
+                    SupabaseSyncManager.sendPublicChatMessage(optimisticMessage)
+                }
                 sendResult.onSuccess { confirmed ->
                     _liveChatError.value = null
                     _rawLiveChatMessages.value = _rawLiveChatMessages.value
@@ -1545,7 +1547,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val reporterId = identity?.uid ?: "anonymous_visitor"
         val reporterName = identity?.displayName ?: "زائر"
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val result = SupabaseSyncManager.submitBlockOrReport(
                 reporterId = reporterId,
                 reporterName = reporterName,
@@ -1583,7 +1585,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         val reporterId = identity?.uid ?: "anonymous_visitor"
         val reporterName = identity?.displayName ?: "زائر"
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             SupabaseSyncManager.submitBlockOrReport(
                 reporterId = reporterId,
                 reporterName = reporterName,
@@ -1601,17 +1603,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         folder: String = "general",
         onResult: (Result<String>) -> Unit
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val bytes = SupabaseSyncManager.compressImageUriToJpegBytes(getApplication(), uri)
             if (bytes == null) {
                 val err = IllegalArgumentException("تعذر معالجة الصورة المختارة")
                 emitMessage(err.message ?: "تعذر معالجة الصورة")
-                onResult(Result.failure(err))
+                withContext(Dispatchers.Main) {
+                    onResult(Result.failure(err))
+                }
                 return@launch
             }
             val result = SupabaseSyncManager.uploadImageToSupabaseStorage(bytes, folder)
             result.onFailure { emitMessage(it.message ?: "تعذر رفع الصورة") }
-            onResult(result)
+            withContext(Dispatchers.Main) {
+                onResult(result)
+            }
         }
     }
 
