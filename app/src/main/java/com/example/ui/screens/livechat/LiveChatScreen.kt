@@ -53,6 +53,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -838,14 +839,15 @@ private fun LiveChatMessageCard(
                     }
                 }
 
-                // Message text content
+                // Message text content — explicit high-contrast dark ink on white card
                 if (message.content.isNotBlank()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = message.content,
-                        fontSize = 14.sp,
-                        color = TextPrimary,
-                        lineHeight = 20.sp
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = Color(0xFF111827),
+                        lineHeight = 22.sp
                     )
                 }
             }
@@ -1227,11 +1229,16 @@ private fun LiveChatInputBar(
                                 onInputChange(value)
                             }
                         },
+                        textStyle = LocalTextStyle.current.copy(
+                            color = Color(0xFF111827),
+                            fontSize = 15.sp,
+                            lineHeight = 22.sp
+                        ),
                         placeholder = {
                             Text(
-                                text = "اكتب رسالتك هنا (حروف وأرقام وإيموجي)...",
-                                fontSize = 13.sp,
-                                color = TextMuted,
+                                text = "اكتب هنا...",
+                                fontSize = 14.sp,
+                                color = Color(0xFF6B7280),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1244,8 +1251,10 @@ private fun LiveChatInputBar(
                             focusedContainerColor = Color.White,
                             unfocusedContainerColor = InputBackground,
                             cursorColor = ModernPurple,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
+                            focusedTextColor = Color(0xFF111827),
+                            unfocusedTextColor = Color(0xFF111827),
+                            focusedPlaceholderColor = Color(0xFF6B7280),
+                            unfocusedPlaceholderColor = Color(0xFF6B7280)
                         ),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { onSendClick() }),

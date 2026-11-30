@@ -285,7 +285,7 @@ object SupabaseSyncManager {
             result.map { responseBody ->
                 try {
                     val trimmed = responseBody.trim()
-                    if (trimmed.startsWith("[")) {
+                    val parsed = if (trimmed.startsWith("[")) {
                         val arr = JSONArray(trimmed)
                         if (arr.length() > 0) parsePublicChatMessage(arr.getJSONObject(0))
                         else message.copy(isPending = false)
@@ -293,6 +293,11 @@ object SupabaseSyncManager {
                         parsePublicChatMessage(JSONObject(trimmed))
                     } else {
                         message.copy(isPending = false)
+                    }
+                    if (parsed.content.isBlank() && message.content.isNotBlank()) {
+                        parsed.copy(content = message.content, isPending = false)
+                    } else {
+                        parsed
                     }
                 } catch (_: Exception) {
                     message.copy(isPending = false)
@@ -883,6 +888,7 @@ object SupabaseSyncManager {
         val content = obj.optStringNonNull("text")
             .ifBlank { obj.optStringNonNull("content") }
             .ifBlank { obj.optStringNonNull("message") }
+            .ifBlank { obj.optStringNonNull("body") }
         val replyToId = obj.optStringNonNull("reply_to_id")
             .ifBlank { obj.optStringNonNull("reply_to_message_id") }
             .takeIf { it.isNotBlank() }

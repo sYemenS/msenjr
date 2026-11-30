@@ -15,9 +15,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -266,9 +270,16 @@ fun ArabMatchmakerApp(viewModel: AppViewModel) {
         }
     }
 
-    // Hide the floating bottom bar when inside an active chat conversation or a matchmaker profile sub-screen
+    // Hide the floating bottom bar when inside an active chat conversation, matchmaker profile,
+    // or while the soft keyboard (IME) is open inside LIVE_CHAT or MESSAGES
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     val isInsideActiveChat = currentTab == ScreenTab.MESSAGES && activeConversationId != null
-    val shouldShowFloatingBottomBar = viewingMatchmakerId == -1L && !isInsideActiveChat
+    val hideBottomBarForKeyboard = isImeVisible &&
+        (currentTab == ScreenTab.LIVE_CHAT || currentTab == ScreenTab.MESSAGES)
+    val shouldShowFloatingBottomBar = viewingMatchmakerId == -1L &&
+        !isInsideActiveChat &&
+        !hideBottomBarForKeyboard
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -290,6 +301,7 @@ fun ArabMatchmakerApp(viewModel: AppViewModel) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
         ) {
             if (viewingMatchmakerId != -1L) {
                 // Matchmaker Profile Screen
