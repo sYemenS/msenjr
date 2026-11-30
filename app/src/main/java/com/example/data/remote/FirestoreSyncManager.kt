@@ -94,9 +94,14 @@ object FirestoreSyncManager {
     private val deletedListingIds = mutableSetOf<Long>()
     private val deletedUsernames = mutableSetOf<String>()
 
+    @Volatile
+    private var isInitialized: Boolean = false
+
+    @Synchronized
     fun init(context: Context) {
+        if (isInitialized && appContext != null) return
         appContext = context.applicationContext
-        prefs = context.getSharedPreferences("firestore_sync_prefs", Context.MODE_PRIVATE)
+        prefs = context.applicationContext.getSharedPreferences("firestore_sync_prefs", Context.MODE_PRIVATE)
 
         // Load persisted dynamic app name and launcher alias
         val savedName = prefs?.getString(KEY_DYNAMIC_APP_NAME, null)
@@ -135,10 +140,12 @@ object FirestoreSyncManager {
 
             _cloudStatus.value = CloudStatus.CONNECTED_LIVE
             _statusMessage.value = "متصل بسحابة فايربيس (مباشر)"
+            isInitialized = true
         } catch (e: Exception) {
             Log.e(TAG, "Error initializing Firebase", e)
             _cloudStatus.value = CloudStatus.OFFLINE_LOCAL
             _statusMessage.value = "العمل في الوضع المحلي (أوفلاين)"
+            isInitialized = true
         }
     }
 
@@ -270,8 +277,15 @@ object FirestoreSyncManager {
                     _cloudStatus.value = CloudStatus.CONNECTED_LIVE
                     _statusMessage.value = "متصل بالسحابة - مزامنة حية نشطة"
 
+                    val changes = snapshot.documentChanges
+                    if (changes.isEmpty()) return@addSnapshotListener
+
                     scope.launch(Dispatchers.IO) {
-                        for (dc in snapshot.documentChanges) {
+                        val toUpsert = mutableListOf<MatchmakerEntity>()
+                        val toDeleteIds = mutableListOf<Long>()
+                        val removedUsernames = mutableListOf<String>()
+
+                        for (dc in changes) {
                             try {
                                 val doc = dc.document
                                 val docIdLong = doc.id.toLongOrNull()
@@ -280,51 +294,63 @@ object FirestoreSyncManager {
 
                                 // If this matchmaker was deleted by admin, do not allow resurrection
                                 if (deletedMatchmakerIds.contains(id) || deletedUsernames.contains(username)) {
-                                    // Make sure it is cleaned from cloud too
                                     doc.reference.delete()
-                                    matchmakerDao.deleteById(id)
+                                    toDeleteIds.add(id)
                                     continue
                                 }
 
                                 when (dc.type) {
                                     DocumentChange.Type.ADDED,
                                     DocumentChange.Type.MODIFIED -> {
-                                        val mm = MatchmakerEntity(
-                                            id = id,
-                                            username = username,
-                                            password = doc.getString("password") ?: "123456",
-                                            fullName = doc.getString("fullName") ?: "",
-                                            country = doc.getString("country") ?: "",
-                                            city = doc.getString("city") ?: "",
-                                            phone = doc.getString("phone") ?: "",
-                                            whatsapp = doc.getString("whatsapp") ?: "",
-                                            bio = doc.getString("bio") ?: "",
-                                            isVerified = doc.getBoolean("isVerified") ?: true,
-                                            consultationFee = doc.getString("consultationFee") ?: "سعي ميسر عند التوفيق",
-                                            rating = doc.getDouble("rating") ?: 4.9,
-                                            totalSuccessMatches = doc.getLong("totalSuccessMatches")?.toInt() ?: 10,
-                                            avatarUrl = doc.getString("avatarUrl") ?: "",
-                                            createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+                                        toUpsert.add(
+                                            MatchmakerEntity(
+                                                id = id,
+                                                username = username,
+                                                password = doc.getString("password") ?: "123456",
+                                                fullName = doc.getString("fullName") ?: "",
+                                                country = doc.getString("country") ?: "",
+                                                city = doc.getString("city") ?: "",
+                                                phone = doc.getString("phone") ?: "",
+                                                whatsapp = doc.getString("whatsapp") ?: "",
+                                                bio = doc.getString("bio") ?: "",
+                                                isVerified = doc.getBoolean("isVerified") ?: true,
+                                                consultationFee = doc.getString("consultationFee") ?: "سعي ميسر عند التوفيق",
+                                                rating = doc.getDouble("rating") ?: 4.9,
+                                                totalSuccessMatches = doc.getLong("totalSuccessMatches")?.toInt() ?: 10,
+                                                avatarUrl = doc.getString("avatarUrl") ?: "",
+                                                createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+                                            )
                                         )
-                                        matchmakerDao.insertMatchmaker(mm)
                                     }
                                     DocumentChange.Type.REMOVED -> {
-                                        matchmakerDao.deleteById(id)
-                                        val existing = matchmakerDao.getMatchmakerByUsername(username)
-                                        if (existing != null) {
-                                            matchmakerDao.deleteById(existing.id)
-                                        }
+                                        toDeleteIds.add(id)
+                                        if (username.isNotBlank()) removedUsernames.add(username)
                                     }
                                 }
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error processing matchmaker change", e)
                             }
                         }
+
+                        // Single batch upsert & batch delete in Room to avoid per-row invalidation storms
+                        if (toUpsert.isNotEmpty()) {
+                            matchmakerDao.insertAll(toUpsert)
+                        }
+                        if (removedUsernames.isNotEmpty()) {
+                            for (uname in removedUsernames) {
+                                matchmakerDao.getMatchmakerByUsername(uname)?.let { toDeleteIds.add(it.id) }
+                            }
+                        }
+                        if (toDeleteIds.isNotEmpty()) {
+                            toDeleteIds.distinct().chunked(500).forEach { chunk ->
+                                matchmakerDao.deleteByIds(chunk)
+                            }
+                        }
                     }
                 }
             }
 
-        // 2. Real-time Listings Listener
+        // 2. Real-time Listings Listener (Batched Room writes to prevent ANR / recomposition storms)
         listingListener?.remove()
         listingListener = db.collection(COLLECTION_LISTINGS)
             .addSnapshotListener { snapshot, error ->
@@ -334,8 +360,14 @@ object FirestoreSyncManager {
                 }
 
                 if (snapshot != null) {
+                    val changes = snapshot.documentChanges
+                    if (changes.isEmpty()) return@addSnapshotListener
+
                     scope.launch(Dispatchers.IO) {
-                        for (dc in snapshot.documentChanges) {
+                        val toUpsert = mutableListOf<MarriageListingEntity>()
+                        val toDeleteIds = mutableListOf<Long>()
+
+                        for (dc in changes) {
                             try {
                                 val doc = dc.document
                                 val docIdLong = doc.id.toLongOrNull()
@@ -344,44 +376,55 @@ object FirestoreSyncManager {
                                 // If this listing was deleted by admin, do not allow resurrection
                                 if (deletedListingIds.contains(id)) {
                                     doc.reference.delete()
-                                    listingDao.deleteById(id)
+                                    toDeleteIds.add(id)
                                     continue
                                 }
 
                                 when (dc.type) {
                                     DocumentChange.Type.ADDED,
                                     DocumentChange.Type.MODIFIED -> {
-                                        val listing = MarriageListingEntity(
-                                            id = id,
-                                            matchmakerId = doc.getLong("matchmakerId") ?: 1L,
-                                            title = doc.getString("title") ?: "",
-                                            gender = doc.getString("gender") ?: "طلب عروس",
-                                            age = doc.getLong("age")?.toInt() ?: 25,
-                                            country = doc.getString("country") ?: "",
-                                            city = doc.getString("city") ?: "",
-                                            nationality = doc.getString("nationality") ?: "",
-                                            tribeFamily = doc.getString("tribeFamily") ?: "غير محدد",
-                                            maritalStatus = doc.getString("maritalStatus") ?: "أعزب",
-                                            education = doc.getString("education") ?: "جامعي",
-                                            job = doc.getString("job") ?: "",
-                                            height = doc.getLong("height")?.toInt() ?: 170,
-                                            weight = doc.getLong("weight")?.toInt() ?: 70,
-                                            religiousStatus = doc.getString("religiousStatus") ?: "ملتزم ومحافظ",
-                                            housingStatus = doc.getString("housingStatus") ?: "سكن مستقل جاهز",
-                                            mahrConditions = doc.getString("mahrConditions") ?: "مهر ميسر",
-                                            specificationsSought = doc.getString("specificationsSought") ?: "",
-                                            notes = doc.getString("notes") ?: "",
-                                            isActive = doc.getBoolean("isActive") ?: true,
-                                            createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+                                        toUpsert.add(
+                                            MarriageListingEntity(
+                                                id = id,
+                                                matchmakerId = doc.getLong("matchmakerId") ?: 1L,
+                                                title = doc.getString("title") ?: "",
+                                                gender = doc.getString("gender") ?: "طلب عروس",
+                                                age = doc.getLong("age")?.toInt() ?: 25,
+                                                country = doc.getString("country") ?: "",
+                                                city = doc.getString("city") ?: "",
+                                                nationality = doc.getString("nationality") ?: "",
+                                                tribeFamily = doc.getString("tribeFamily") ?: "غير محدد",
+                                                maritalStatus = doc.getString("maritalStatus") ?: "أعزب",
+                                                education = doc.getString("education") ?: "جامعي",
+                                                job = doc.getString("job") ?: "",
+                                                height = doc.getLong("height")?.toInt() ?: 170,
+                                                weight = doc.getLong("weight")?.toInt() ?: 70,
+                                                religiousStatus = doc.getString("religiousStatus") ?: "ملتزم ومحافظ",
+                                                housingStatus = doc.getString("housingStatus") ?: "سكن مستقل جاهز",
+                                                mahrConditions = doc.getString("mahrConditions") ?: "مهر ميسر",
+                                                specificationsSought = doc.getString("specificationsSought") ?: "",
+                                                notes = doc.getString("notes") ?: "",
+                                                isActive = doc.getBoolean("isActive") ?: true,
+                                                createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+                                            )
                                         )
-                                        listingDao.insertListing(listing)
                                     }
                                     DocumentChange.Type.REMOVED -> {
-                                        listingDao.deleteById(id)
+                                        toDeleteIds.add(id)
                                     }
                                 }
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error processing listing change", e)
+                            }
+                        }
+
+                        // Single batch upsert & batch delete in Room instead of 670 individual writes
+                        if (toUpsert.isNotEmpty()) {
+                            listingDao.insertAll(toUpsert)
+                        }
+                        if (toDeleteIds.isNotEmpty()) {
+                            toDeleteIds.distinct().chunked(500).forEach { chunk ->
+                                listingDao.deleteByIds(chunk)
                             }
                         }
                     }

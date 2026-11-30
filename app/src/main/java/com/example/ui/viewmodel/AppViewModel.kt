@@ -30,7 +30,9 @@ import com.example.data.remote.SupabaseSyncManager
 import com.example.data.repository.MatchmakerRepository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -42,16 +44,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
@@ -108,17 +114,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _messageEvents = MutableSharedFlow<String>()
     val messageEvents: SharedFlow<String> = _messageEvents.asSharedFlow()
 
-    // Raw Streams from DB
+    // Raw Streams from DB (coalesced with distinctUntilChanged + debounce to prevent excessive recompositions during sync)
     val allActiveListings: StateFlow<List<ListingWithMatchmaker>> = repository.allActiveListings
+        .distinctUntilChanged()
+        .debounce(250L)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val allMatchmakers: StateFlow<List<MatchmakerEntity>> = repository.allMatchmakers
+        .distinctUntilChanged()
+        .debounce(250L)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val adminAllListings: StateFlow<List<ListingWithMatchmaker>> = repository.allListingsAdmin
+        .distinctUntilChanged()
+        .debounce(250L)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val adminAllInquiries: StateFlow<List<DirectInquiryEntity>> = repository.allInquiriesAdmin
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Bookmarked listings management
@@ -139,12 +152,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _bookmarkedIds
     ) { listings, ids ->
         listings.filter { it.listing.id in ids }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Statistics for badges & hero banners
     val statsSuccessMatches: StateFlow<Int> = allMatchmakers.map { list ->
         list.sumOf { it.totalSuccessMatches }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 650)
+    }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 650)
 
     // Feed Filters
     private val _feedCountry = MutableStateFlow("الكل")
@@ -226,7 +244,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
             matchesFav && matchesCountry && matchesCity && matchesGender && matchesMarital && matchesSearch
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private data class Tuple5<A, B, C, D, E>(
         val a: A, val b: B, val c: C, val d: D, val e: E
@@ -266,7 +287,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
             matchesCountry && matchesCity && matchesSearch
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Matchmaker Inquiries
     private val _matchmakerInquiries = MutableStateFlow<List<DirectInquiryEntity>>(emptyList())
@@ -405,28 +429,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val liveChatError: StateFlow<String?> = _liveChatError.asStateFlow()
 
     init {
-        FirestoreSyncManager.init(application)
-        FirestoreSyncManager.startRealtimeSync(
-            viewModelScope,
-            database.matchmakerDao(),
-            database.marriageListingDao()
-        )
-        // Immediately subscribe to saved matchmaker's live streams if a matchmaker session is persisted
         val initialSession = _session.value
         if (initialSession.role == UserRole.MATCHMAKER && initialSession.matchmakerId != null && initialSession.matchmakerId > 0L) {
             loadMatchmakerData(initialSession.matchmakerId)
-        } else if (initialSession.role == UserRole.ADMIN) {
-            FirestoreSyncManager.startConversationsSyncForAdmin(viewModelScope, messagingDao)
-        } else if (initialSession.visitorUid.isNotBlank()) {
-            FirestoreSyncManager.startConversationsSyncForVisitor(
+        }
+
+        // Run Firebase initialization and realtime listener setup on Dispatchers.IO to avoid blocking the main thread
+        viewModelScope.launch(Dispatchers.IO) {
+            FirestoreSyncManager.init(application)
+            FirestoreSyncManager.startRealtimeSync(
                 viewModelScope,
-                initialSession.visitorUid,
-                messagingDao
+                database.matchmakerDao(),
+                database.marriageListingDao()
             )
+            if (initialSession.role == UserRole.ADMIN) {
+                FirestoreSyncManager.startConversationsSyncForAdmin(viewModelScope, messagingDao)
+            } else if (initialSession.visitorUid.isNotBlank()) {
+                FirestoreSyncManager.startConversationsSyncForVisitor(
+                    viewModelScope,
+                    initialSession.visitorUid,
+                    messagingDao
+                )
+            }
         }
 
         // Background Supabase private conversations sync loop so unread badge stays live everywhere
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             while (isActive) {
                 val id = getCurrentChatIdentity()
                 if (id != null) {
@@ -437,17 +465,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            repository.checkAndSeedIfEmpty()
+            withContext(Dispatchers.IO) {
+                repository.checkAndSeedIfEmpty()
+            }
             // Re-verify and refresh persisted session from DB/Cloud after initial seed/sync
             val currentSess = _session.value
             if (currentSess.role == UserRole.MATCHMAKER) {
                 val savedId = currentSess.matchmakerId ?: prefs.getLong(KEY_SESSION_MM_ID, -1L)
                 val savedUsername = prefs.getString(KEY_SESSION_MM_USERNAME, "") ?: ""
-                val dbMatchmaker = when {
-                    savedId > 0L -> repository.getMatchmakerById(savedId)
-                        ?: if (savedUsername.isNotBlank()) repository.getMatchmakerByUsername(savedUsername) else null
-                    savedUsername.isNotBlank() -> repository.getMatchmakerByUsername(savedUsername)
-                    else -> null
+                val dbMatchmaker = withContext(Dispatchers.IO) {
+                    when {
+                        savedId > 0L -> repository.getMatchmakerById(savedId)
+                            ?: if (savedUsername.isNotBlank()) repository.getMatchmakerByUsername(savedUsername) else null
+                        savedUsername.isNotBlank() -> repository.getMatchmakerByUsername(savedUsername)
+                        else -> null
+                    }
                 }
                 if (dbMatchmaker != null) {
                     _session.value = UserSession(
@@ -463,7 +495,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     loadMatchmakerData(snapshot.id)
                 }
             } else if (currentSess.role == UserRole.VISITOR) {
-                syncFirebaseAuthVisitorOnStartup()
+                withContext(Dispatchers.IO) {
+                    syncFirebaseAuthVisitorOnStartup()
+                }
             }
         }
     }

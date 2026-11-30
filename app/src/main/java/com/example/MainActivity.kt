@@ -76,7 +76,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.ListingWithMatchmaker
 import com.example.data.model.LocalAppName
 import com.example.data.model.UserRole
-import com.example.data.remote.FirestoreSyncManager
 import com.example.ui.components.GuidelinesDialog
 import com.example.ui.components.KhatabaFeePaymentConfirmedDialog
 import com.example.ui.components.shareListing
@@ -120,7 +119,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        FirestoreSyncManager.init(this)
         enableEdgeToEdge()
 
         setContent {

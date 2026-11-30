@@ -17,6 +17,7 @@ import com.example.data.remote.FirestoreSyncManager
 import com.example.data.remote.SupabaseSyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.security.SecureRandom
@@ -35,18 +36,30 @@ class MatchmakerRepository(
         private const val KEY_SEEDED_ONCE = "has_initialized_seed_data_v2"
     }
 
-    // Reactive streams
+    // Reactive streams (deduplicated to avoid redundant UI recompositions)
     val allActiveListings: Flow<List<ListingWithMatchmaker>> =
-        marriageListingDao.getAllActiveListingsWithMatchmaker()
+        marriageListingDao.getAllActiveListingsWithMatchmaker().distinctUntilChanged()
 
     val allListingsAdmin: Flow<List<ListingWithMatchmaker>> =
-        marriageListingDao.getAllListingsAdminWithMatchmaker()
+        marriageListingDao.getAllListingsAdminWithMatchmaker().distinctUntilChanged()
 
     val allMatchmakers: Flow<List<MatchmakerEntity>> =
-        matchmakerDao.getAllMatchmakers()
+        matchmakerDao.getAllMatchmakers().distinctUntilChanged()
 
     val allInquiriesAdmin: Flow<List<DirectInquiryEntity>> =
-        directInquiryDao.getAllInquiriesAdmin()
+        directInquiryDao.getAllInquiriesAdmin().distinctUntilChanged()
+
+    suspend fun upsertListingsBatch(listings: List<MarriageListingEntity>) = withContext(Dispatchers.IO) {
+        if (listings.isNotEmpty()) {
+            marriageListingDao.insertAll(listings)
+        }
+    }
+
+    suspend fun upsertMatchmakersBatch(matchmakers: List<MatchmakerEntity>) = withContext(Dispatchers.IO) {
+        if (matchmakers.isNotEmpty()) {
+            matchmakerDao.insertAll(matchmakers)
+        }
+    }
 
     fun getInquiriesForMatchmaker(matchmakerId: Long): Flow<List<DirectInquiryEntity>> {
         return directInquiryDao.getInquiriesForMatchmaker(matchmakerId)

@@ -47,6 +47,9 @@ interface MarriageListingDao {
     @Query("DELETE FROM marriage_listings WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM marriage_listings WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
     @Query("DELETE FROM marriage_listings WHERE matchmakerId = :matchmakerId")
     suspend fun deleteByMatchmakerId(matchmakerId: Long)
 

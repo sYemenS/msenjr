@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,10 +42,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -83,6 +87,8 @@ import com.example.ui.theme.PastelVerifyText
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.AppViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 
 @Composable
 fun FeedScreen(
@@ -112,6 +118,38 @@ fun FeedScreen(
     var showAdvancedFilters by remember { mutableStateOf(false) }
     var showCompatibilityAdvisor by remember { mutableStateOf(false) }
     var showGuidanceDialog by remember { mutableStateOf(false) }
+
+    // Pagination: render 30 listings initially and load +30 on scroll near bottom or "عرض المزيد" tap
+    val listState = rememberLazyListState()
+    var visibleCount by remember(
+        selectedCountry,
+        selectedCity,
+        selectedGender,
+        selectedMarital,
+        searchQuery,
+        onlyFavorites
+    ) { mutableIntStateOf(30) }
+
+    val visibleListings = remember(listings, visibleCount) {
+        if (listings.size <= visibleCount) listings else listings.take(visibleCount)
+    }
+    val hasMoreListings = visibleListings.size < listings.size
+
+    LaunchedEffect(listState, listings.size) {
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val totalItems = layoutInfo.totalItemsCount
+            totalItems > 0 && lastVisibleIndex >= totalItems - 5
+        }
+            .distinctUntilChanged()
+            .filter { it }
+            .collect {
+                if (visibleCount < listings.size) {
+                    visibleCount = (visibleCount + 30).coerceAtMost(listings.size)
+                }
+            }
+    }
 
     val canInterceptFeedBack = showCompatibilityAdvisor ||
         showGuidanceDialog ||
@@ -367,6 +405,7 @@ fun FeedScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("feed_listings_list"),
@@ -375,7 +414,7 @@ fun FeedScreen(
             ) {
                 // Clean Minimalist Platform Hero Card with Crisp Border (shown when no search filter active)
                 if (searchQuery.isBlank() && !onlyFavorites && selectedCountry == "الكل") {
-                    item {
+                    item(key = "hero_banner", contentType = "hero_banner") {
                         Card(
                             shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = CardSurface),
@@ -506,7 +545,7 @@ fun FeedScreen(
                     }
                 }
 
-                item {
+                item(key = "feed_header", contentType = "feed_header") {
                     // Feed Status headline
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -528,7 +567,11 @@ fun FeedScreen(
                     }
                 }
 
-                items(listings, key = { it.listing.id }) { item ->
+                items(
+                    items = visibleListings,
+                    key = { it.listing.id },
+                    contentType = { "listing_card" }
+                ) { item ->
                     val isFav = bookmarkedIds.contains(item.listing.id)
                     ListingCard(
                         item = item,
@@ -549,7 +592,36 @@ fun FeedScreen(
                     )
                 }
 
-                item {
+                if (hasMoreListings) {
+                    item(key = "load_more_listings", contentType = "load_more") {
+                        val remainingCount = listings.size - visibleListings.size
+                        Button(
+                            onClick = {
+                                visibleCount = (visibleCount + 30).coerceAtMost(listings.size)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PastelPrimaryBg,
+                                contentColor = PastelPrimaryText
+                            ),
+                            border = BorderStroke(1.5.dp, ModernPurple),
+                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("load_more_listings_btn")
+                        ) {
+                            Text(
+                                text = "عرض المزيد ($remainingCount عرض متبقٍ)",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PastelPrimaryText
+                            )
+                        }
+                    }
+                }
+
+                item(key = "bottom_spacer", contentType = "spacer") {
                     Spacer(modifier = Modifier.height(60.dp))
                 }
             }

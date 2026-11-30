@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import android.util.LruCache
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -56,11 +57,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -102,6 +106,10 @@ import com.example.ui.theme.PastelVerifyBorder
 import com.example.ui.theme.PastelVerifyText
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val base64AvatarCache = LruCache<String, ImageBitmap>(64)
 
 @Composable
 fun modernInputColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
@@ -252,9 +260,38 @@ fun MatchmakerAvatar(
     initialsCount: Int = 2,
     modifier: Modifier = Modifier
 ) {
-    val cleanAvatar = avatarUrl.trim()
-    val decodedBitmap = remember(cleanAvatar) {
-        if (cleanAvatar.startsWith("data:image") || (cleanAvatar.length > 100 && !cleanAvatar.startsWith("http"))) {
+    val cleanAvatar = remember(avatarUrl) { avatarUrl.trim() }
+    val initials = remember(fullName, initialsCount) {
+        fullName.take(initialsCount).ifBlank { "خ" }
+    }
+    val isBase64Avatar = remember(cleanAvatar) {
+        cleanAvatar.startsWith("data:image") || (cleanAvatar.length > 100 && !cleanAvatar.startsWith("http"))
+    }
+    val isNetworkOrUriAvatar = remember(cleanAvatar) {
+        cleanAvatar.startsWith("http://") ||
+            cleanAvatar.startsWith("https://") ||
+            cleanAvatar.startsWith("content://") ||
+            cleanAvatar.startsWith("file://")
+    }
+
+    val cachedBitmap = remember(cleanAvatar, isBase64Avatar) {
+        if (isBase64Avatar) base64AvatarCache.get(cleanAvatar) else null
+    }
+    val decodedBitmap by produceState<ImageBitmap?>(
+        initialValue = cachedBitmap,
+        key1 = cleanAvatar,
+        key2 = isBase64Avatar
+    ) {
+        if (!isBase64Avatar) {
+            value = null
+            return@produceState
+        }
+        val existing = base64AvatarCache.get(cleanAvatar)
+        if (existing != null) {
+            value = existing
+            return@produceState
+        }
+        val decoded = withContext(Dispatchers.Default) {
             try {
                 val base64Part = cleanAvatar.substringAfter("base64,", cleanAvatar)
                 val bytes = Base64.decode(base64Part, Base64.DEFAULT)
@@ -262,9 +299,11 @@ fun MatchmakerAvatar(
             } catch (_: Exception) {
                 null
             }
-        } else {
-            null
         }
+        if (decoded != null) {
+            base64AvatarCache.put(cleanAvatar, decoded)
+        }
+        value = decoded
     }
 
     Box(
@@ -278,7 +317,7 @@ fun MatchmakerAvatar(
         when {
             decodedBitmap != null -> {
                 Image(
-                    bitmap = decodedBitmap,
+                    bitmap = decodedBitmap!!,
                     contentDescription = fullName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -286,9 +325,9 @@ fun MatchmakerAvatar(
                         .clip(CircleShape)
                 )
             }
-            cleanAvatar.startsWith("http://") || cleanAvatar.startsWith("https://") || cleanAvatar.startsWith("content://") || cleanAvatar.startsWith("file://") -> {
+            isNetworkOrUriAvatar -> {
                 Text(
-                    text = fullName.take(initialsCount).ifBlank { "خ" },
+                    text = initials,
                     color = PastelPrimaryText,
                     fontSize = fontSize,
                     fontWeight = FontWeight.Bold
@@ -304,7 +343,7 @@ fun MatchmakerAvatar(
             }
             else -> {
                 Text(
-                    text = fullName.take(initialsCount).ifBlank { "خ" },
+                    text = initials,
                     color = PastelPrimaryText,
                     fontSize = fontSize,
                     fontWeight = FontWeight.Bold
@@ -354,8 +393,29 @@ fun ListingCard(
     val matchmaker = item.matchmaker
     val isBride = listing.isBrideListing
 
-    val cardBorderColor = if (isBride) BrideCardBorder else GroomCardBorder
-    val accentColor = if (isBride) Color(0xFFDB2777) else ModernPurple
+    val cardBorderColor = remember(isBride) { if (isBride) BrideCardBorder else GroomCardBorder }
+    val accentColor = remember(isBride) { if (isBride) Color(0xFFDB2777) else ModernPurple }
+    val avatarBgColor = remember(isBride) { if (isBride) Color(0xFFFDF2F8) else PastelPrimaryBg }
+    val avatarBorderColor = remember(isBride) { if (isBride) Color(0xFFF472B6) else PastelPrimaryBorder }
+    val genderEmoji = remember(isBride) { if (isBride) "👰‍♀️" else "🤵‍♂️" }
+    val genderBadgeBg = remember(isBride) { if (isBride) Color(0xFFFCE7F3) else PastelPrimaryBg }
+    val genderBadgeTextColor = remember(isBride) { if (isBride) Color(0xFFBE185D) else PastelPrimaryText }
+    val genderLabel = remember(isBride) { if (isBride) "عروسة" else "عريس" }
+    val orderIdLabel = remember(listing.id) { "طلب #${listing.id}" }
+    val locationLine = remember(listing.city, listing.country, listing.age, listing.nationality) {
+        "${listing.city}، ${formatShortCountryName(listing.country)} • ${listing.age} سنة • ${listing.nationality}"
+    }
+    val showTribe = remember(listing.tribeFamily) {
+        listing.tribeFamily.isNotBlank() && listing.tribeFamily != "غير محدد"
+    }
+    val matchmakerTitle = remember(matchmaker?.fullName) {
+        matchmaker?.let { "بإشراف الخطّابة: ${it.fullName}" } ?: ""
+    }
+    val matchmakerSubtitle = remember(matchmaker?.city, matchmaker?.rating) {
+        matchmaker?.let { "${it.city} • تقييم ${it.rating} ★" } ?: ""
+    }
+    val matchmakerRowBg = remember { PastelPrimaryBg.copy(alpha = 0.45f) }
+    val matchmakerRowBorder = remember { PastelPrimaryBorder.copy(alpha = 0.55f) }
 
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -393,33 +453,30 @@ fun ListingCard(
                             modifier = Modifier
                                 .size(56.dp)
                                 .clip(CircleShape)
-                                .background(if (isBride) Color(0xFFFDF2F8) else PastelPrimaryBg)
+                                .background(avatarBgColor)
                                 .border(
                                     width = 1.5.dp,
-                                    color = if (isBride) Color(0xFFF472B6) else PastelPrimaryBorder,
+                                    color = avatarBorderColor,
                                     shape = CircleShape
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = if (isBride) "👰‍♀️" else "🤵‍♂️",
+                                text = genderEmoji,
                                 fontSize = 25.sp
                             )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Surface(
-                            color = if (isBride) Color(0xFFFCE7F3) else PastelPrimaryBg,
+                            color = genderBadgeBg,
                             shape = RoundedCornerShape(50.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isBride) Color(0xFFF472B6) else PastelPrimaryBorder
-                            )
+                            border = BorderStroke(1.dp, avatarBorderColor)
                         ) {
                             Text(
-                                text = if (isBride) "عروسة" else "عريس",
+                                text = genderLabel,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isBride) Color(0xFFBE185D) else PastelPrimaryText,
+                                color = genderBadgeTextColor,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
                             )
                         }
@@ -449,7 +506,7 @@ fun ListingCard(
                                     border = BorderStroke(1.dp, CardBorder)
                                 ) {
                                     Text(
-                                        text = "طلب #${listing.id}",
+                                        text = orderIdLabel,
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = TextSecondary,
@@ -531,7 +588,7 @@ fun ListingCard(
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "${listing.city}، ${formatShortCountryName(listing.country)} • ${listing.age} سنة • ${listing.nationality}",
+                                text = locationLine,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = TextSecondary
@@ -550,7 +607,7 @@ fun ListingCard(
                             if (listing.education.isNotBlank()) {
                                 AttributePill(listing.education, Icons.Default.School)
                             }
-                            if (listing.tribeFamily.isNotBlank() && listing.tribeFamily != "غير محدد") {
+                            if (showTribe) {
                                 AttributePill(listing.tribeFamily)
                             }
                         }
@@ -590,8 +647,8 @@ fun ListingCard(
                     Spacer(modifier = Modifier.height(10.dp))
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = PastelPrimaryBg.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, PastelPrimaryBorder.copy(alpha = 0.55f)),
+                        color = matchmakerRowBg,
+                        border = BorderStroke(1.dp, matchmakerRowBorder),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onMatchmakerClick(matchmaker.id) }
@@ -615,13 +672,13 @@ fun ListingCard(
                                 )
                                 Column {
                                     Text(
-                                        text = "بإشراف الخطّابة: ${matchmaker.fullName}",
+                                        text = matchmakerTitle,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = TextPrimary
                                     )
                                     Text(
-                                        text = "${matchmaker.city} • تقييم ${matchmaker.rating} ★",
+                                        text = matchmakerSubtitle,
                                         fontSize = 11.sp,
                                         color = TextSecondary
                                     )
@@ -684,12 +741,15 @@ fun ListingCard(
                     // Button 2: تواصل واتساب (Rich Emerald Green + Crisp Border + White Text)
                     if (matchmaker != null && matchmaker.whatsapp.isNotBlank()) {
                         val currentAppName = com.example.data.model.LocalAppName.current
+                        val whatsAppText = remember(listing.title, currentAppName) {
+                            "السلام عليكم ورحمة الله، أتواصل معكم بخصوص عرض الزواج: '${listing.title}' المنشور في منصة $currentAppName."
+                        }
                         Button(
                             onClick = {
                                 openWhatsApp(
                                     context = context,
                                     phone = matchmaker.whatsapp,
-                                    text = "السلام عليكم ورحمة الله، أتواصل معكم بخصوص عرض الزواج: '${listing.title}' المنشور في منصة $currentAppName."
+                                    text = whatsAppText
                                 )
                             },
                             shape = RoundedCornerShape(14.dp),
