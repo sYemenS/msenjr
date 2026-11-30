@@ -28,12 +28,14 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -79,6 +81,7 @@ import com.example.ui.screens.auth.LoginScreen
 import com.example.ui.screens.directory.DirectoryScreen
 import com.example.ui.screens.feed.FeedScreen
 import com.example.ui.screens.feed.ListingDetailDialog
+import com.example.ui.screens.livechat.LiveChatScreen
 import com.example.ui.screens.matchmaker.MatchmakerDashboardScreen
 import com.example.ui.screens.matchmaker.MatchmakerProfileScreen
 import com.example.ui.screens.messages.EmailVerificationRequiredDialog
@@ -96,6 +99,7 @@ import kotlinx.coroutines.flow.collectLatest
 enum class ScreenTab {
     FEED,
     DIRECTORY,
+    LIVE_CHAT,
     MESSAGES,
     MY_REQUESTS,
     DASHBOARD_OR_LOGIN
@@ -140,6 +144,7 @@ fun ArabMatchmakerApp(viewModel: AppViewModel) {
     val totalUnreadMessages by viewModel.totalUnreadMessagesCount.collectAsStateWithLifecycle()
     val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
     val showEmailVerificationDialog by viewModel.showEmailVerificationRequiredDialog.collectAsStateWithLifecycle()
+    val showQuickLoginModal by viewModel.showQuickLoginModal.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     // Automatically direct logged-in Matchmaker or Admin to their dashboard on app launch
@@ -202,7 +207,8 @@ fun ArabMatchmakerApp(viewModel: AppViewModel) {
 
     // Hardware Back Button handler: closes open modals, sub-screens, or returns to previous tab/Home screen.
     // Only allows exiting the app when already at the Root/Home Screen (ScreenTab.FEED) with nothing open.
-    val canInterceptBack = showEmailVerificationDialog ||
+    val canInterceptBack = showQuickLoginModal ||
+        showEmailVerificationDialog ||
         feeBillingState.showConfirmationDialog ||
         showGuidelinesDialog ||
         selectedListingItem != null ||
@@ -213,6 +219,9 @@ fun ArabMatchmakerApp(viewModel: AppViewModel) {
 
     BackHandler(enabled = canInterceptBack) {
         when {
+            showQuickLoginModal -> {
+                viewModel.dismissQuickLoginModal()
+            }
             showEmailVerificationDialog -> {
                 viewModel.dismissEmailVerificationRequiredDialog()
             }
@@ -311,6 +320,14 @@ fun ArabMatchmakerApp(viewModel: AppViewModel) {
                         DirectoryScreen(
                             viewModel = viewModel,
                             onMatchmakerSelected = { mmId -> openMatchmakerProfile(mmId) },
+                            onNavigateToMessages = { navigateToTab(ScreenTab.MESSAGES) }
+                        )
+                    }
+
+                    ScreenTab.LIVE_CHAT -> {
+                        LiveChatScreen(
+                            viewModel = viewModel,
+                            onNavigateToLogin = { navigateToTab(ScreenTab.DASHBOARD_OR_LOGIN) },
                             onNavigateToMessages = { navigateToTab(ScreenTab.MESSAGES) }
                         )
                     }
@@ -490,7 +507,21 @@ fun ModernFloatingBottomBar(
                         .testTag("nav_tab_directory")
                 )
 
-                // 3. المراسلات (with Red Badge #EF4444 for unread incoming messages)
+                // 3. دردشة مباشرة (directly next to دليل الخطابات)
+                val isLiveChatSelected = currentTab == ScreenTab.LIVE_CHAT
+                FloatingBottomNavItem(
+                    label = "دردشة مباشرة",
+                    icon = if (isLiveChatSelected) Icons.Filled.Forum else Icons.Outlined.Forum,
+                    selected = isLiveChatSelected,
+                    badgeCount = 0,
+                    badgeColor = ModernPurple,
+                    onClick = { onTabSelected(ScreenTab.LIVE_CHAT) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("nav_tab_live_chat")
+                )
+
+                // 4. المراسلات (with Red Badge #EF4444 for unread incoming messages)
                 val isMessagesSelected = currentTab == ScreenTab.MESSAGES
                 FloatingBottomNavItem(
                     label = "المراسلات",
@@ -504,10 +535,10 @@ fun ModernFloatingBottomBar(
                         .testTag("nav_tab_messages")
                 )
 
-                // 4. المفضلة وطلباتي
+                // 5. المفضلة وطلباتي
                 val isRequestsSelected = currentTab == ScreenTab.MY_REQUESTS
                 FloatingBottomNavItem(
-                    label = "المفضلة وطلباتي",
+                    label = "المفضلة",
                     icon = if (isRequestsSelected) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                     selected = isRequestsSelected,
                     badgeCount = savedItemsCount,
@@ -518,7 +549,7 @@ fun ModernFloatingBottomBar(
                         .testTag("nav_tab_my_requests")
                 )
 
-                // 5. حسابي / الإدارة
+                // 6. حسابي / الإدارة
                 val isRoleSelected = currentTab == ScreenTab.DASHBOARD_OR_LOGIN
                 val (roleLabel, roleIcon) = when (sessionRole) {
                     UserRole.ADMIN -> "الإدارة" to (if (isRoleSelected) Icons.Filled.AdminPanelSettings else Icons.Outlined.AdminPanelSettings)
@@ -557,20 +588,20 @@ private fun FloatingBottomNavItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Tab,
                 onClick = onClick
             )
-            .padding(vertical = 2.dp, horizontal = 2.dp)
+            .padding(vertical = 3.dp, horizontal = 1.dp)
     ) {
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(50.dp))
                 .background(if (selected) PastelPrimaryBg else Color.Transparent)
-                .padding(horizontal = 14.dp, vertical = 5.dp),
+                .padding(horizontal = 9.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
             BadgedBox(
@@ -582,7 +613,7 @@ private fun FloatingBottomNavItem(
                         ) {
                             Text(
                                 text = badgeCount.toString(),
-                                fontSize = 9.sp,
+                                fontSize = 8.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -593,16 +624,16 @@ private fun FloatingBottomNavItem(
                     imageVector = icon,
                     contentDescription = label,
                     tint = if (selected) ModernPurple else TextMuted,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(2.dp))
 
         Text(
             text = label,
-            fontSize = 10.sp,
+            fontSize = 9.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) ModernPurple else TextMuted,
             maxLines = 1,

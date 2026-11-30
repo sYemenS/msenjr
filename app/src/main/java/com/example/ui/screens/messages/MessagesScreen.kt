@@ -31,14 +31,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -70,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.ActiveChatIdentity
 import com.example.data.model.ChatMessageEntity
 import com.example.data.model.ConversationEntity
 import com.example.data.model.MatchmakerEntity
@@ -78,17 +75,14 @@ import com.example.data.model.UserSession
 import com.example.ui.components.MatchmakerAvatar
 import com.example.ui.components.ModernStatusDotBadge
 import com.example.ui.components.modernInputColors
+import com.example.ui.screens.livechat.QuickLoginDialog
 import com.example.ui.theme.AppBackground
 import com.example.ui.theme.CardBorder
 import com.example.ui.theme.CardSurface
 import com.example.ui.theme.DividerLight
 import com.example.ui.theme.InputBackground
-import com.example.ui.theme.InputBorder
 import com.example.ui.theme.ModernPurple
 import com.example.ui.theme.ModernPurpleDark
-import com.example.ui.theme.PastelEditBg
-import com.example.ui.theme.PastelEditBorder
-import com.example.ui.theme.PastelEditText
 import com.example.ui.theme.PastelPrimaryBg
 import com.example.ui.theme.PastelPrimaryBorder
 import com.example.ui.theme.PastelPrimaryText
@@ -102,6 +96,7 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.AppViewModel
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -116,14 +111,38 @@ fun MessagesScreen(
     modifier: Modifier = Modifier
 ) {
     val session by viewModel.session.collectAsStateWithLifecycle()
+    val activeIdentity by viewModel.activeChatIdentity.collectAsStateWithLifecycle()
+    val currentMatchmaker by viewModel.currentMatchmaker.collectAsStateWithLifecycle()
     val conversations by viewModel.userConversations.collectAsStateWithLifecycle()
     val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
     val activeConversation by viewModel.activeConversation.collectAsStateWithLifecycle()
     val messages by viewModel.activeConversationMessages.collectAsStateWithLifecycle()
     val allMatchmakers by viewModel.allMatchmakers.collectAsStateWithLifecycle()
+    val showQuickLoginModal by viewModel.showQuickLoginModal.collectAsStateWithLifecycle()
+    val isQuickLoginLoading by viewModel.isQuickLoginLoading.collectAsStateWithLifecycle()
 
     val matchmakersMap = remember(allMatchmakers) {
         allMatchmakers.associateBy { it.id }
+    }
+
+    // Live Supabase polling for conversations list (works for both account users and quick-login users)
+    LaunchedEffect(activeIdentity?.uid, activeConversationId) {
+        if (activeIdentity != null && activeConversationId == null) {
+            while (true) {
+                viewModel.refreshPrivateConversationsFromSupabase()
+                delay(3000L)
+            }
+        }
+    }
+
+    // Live Supabase polling for messages inside the currently open private conversation
+    LaunchedEffect(activeConversationId) {
+        if (activeConversationId != null) {
+            while (true) {
+                viewModel.refreshActivePrivateMessagesFromSupabase()
+                delay(2500L)
+            }
+        }
     }
 
     // Intercept hardware Back when a chat room is open to return to the conversations list
@@ -137,6 +156,7 @@ fun MessagesScreen(
             conversation = currentConv,
             messages = messages,
             session = session,
+            activeIdentity = activeIdentity,
             matchmaker = currentConv?.let { matchmakersMap[it.matchmakerId] },
             onBack = { viewModel.closeActiveConversation() },
             onSendMessage = { text -> viewModel.sendChatMessage(text) },
@@ -149,13 +169,38 @@ fun MessagesScreen(
     } else {
         ConversationsListView(
             session = session,
+            activeIdentity = activeIdentity,
+            currentMatchmaker = currentMatchmaker,
             conversations = conversations,
             matchmakersMap = matchmakersMap,
+            unreadResolver = { conv ->
+                viewModel.unreadCountForUser(
+                    conv = conv,
+                    sess = session,
+                    mm = currentMatchmaker,
+                    myUid = activeIdentity?.uid.orEmpty()
+                )
+            },
             onConversationClick = { conv -> viewModel.openConversation(conv.id) },
             onNavigateToLogin = onNavigateToLogin,
+            onQuickLoginClick = { viewModel.openQuickLoginModal() },
             onNavigateToDirectory = onNavigateToDirectory,
             onNavigateToFeed = onNavigateToFeed,
             modifier = modifier
+        )
+    }
+
+    // Allow instant Quick Login directly from Messages screen for first-time guests
+    if (showQuickLoginModal) {
+        QuickLoginDialog(
+            isLoading = isQuickLoginLoading,
+            onDismiss = { viewModel.dismissQuickLoginModal() },
+            onSubmitNickname = { nickname, onError ->
+                viewModel.completeQuickLogin(
+                    nickname = nickname,
+                    onError = onError
+                )
+            }
         )
     }
 }
@@ -163,17 +208,21 @@ fun MessagesScreen(
 @Composable
 private fun ConversationsListView(
     session: UserSession,
+    activeIdentity: ActiveChatIdentity?,
+    currentMatchmaker: MatchmakerEntity?,
     conversations: List<ConversationEntity>,
     matchmakersMap: Map<Long, MatchmakerEntity>,
+    unreadResolver: (ConversationEntity) -> Int,
     onConversationClick: (ConversationEntity) -> Unit,
     onNavigateToLogin: () -> Unit,
+    onQuickLoginClick: () -> Unit,
     onNavigateToDirectory: () -> Unit,
     onNavigateToFeed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isAuthorizedForMessaging = session.isVerifiedVisitor ||
-        session.role == UserRole.MATCHMAKER ||
-        session.role == UserRole.ADMIN
+    val isAuthorizedForMessaging = (activeIdentity != null && session.role != UserRole.ADMIN) ||
+        session.role == UserRole.MATCHMAKER
+    val myUid = activeIdentity?.uid.orEmpty()
 
     Column(
         modifier = modifier
@@ -197,7 +246,8 @@ private fun ConversationsListView(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Box(
                             modifier = Modifier
@@ -218,8 +268,8 @@ private fun ConversationsListView(
                             Text(
                                 text = when (session.role) {
                                     UserRole.MATCHMAKER -> "مراسلات الأعضاء والباحثين"
-                                    UserRole.ADMIN -> "سجل المراسلات (الإدارة)"
-                                    UserRole.VISITOR -> "مراسلاتي مع الخطّابات"
+                                    UserRole.ADMIN -> "المراسلات الخاصة"
+                                    UserRole.VISITOR -> "المراسلات الخاصة"
                                 },
                                 fontSize = 16.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -228,16 +278,20 @@ private fun ConversationsListView(
                             Text(
                                 text = when {
                                     session.role == UserRole.MATCHMAKER ->
-                                        "المحادثات الواردة لحسابكِ (${session.matchmakerName ?: "الخطابة"}) لحظياً"
+                                        "المحادثات الواردة لحسابكِ (${currentMatchmaker?.fullName ?: session.matchmakerName ?: "الخطابة"}) لحظياً"
                                     session.isVerifiedVisitor ->
-                                        "متصل بحسابك الموثق (${session.visitorEmail}) • سجل محفوظ"
+                                        "متصل بحسابك (${session.visitorName.ifBlank { session.visitorEmail }}) • سجل محفوظ"
+                                    activeIdentity != null ->
+                                        "متصل باسم (${activeIdentity.displayName}) • مراسلات فورية"
                                     session.role == UserRole.ADMIN ->
-                                        "متابعة المحادثات النشطة في المنصة"
+                                        "المحادثات مشفرة وخاصة بين الأطراف فقط"
                                     else ->
-                                        "تواصل مباشر وفوري مع الخطابات المعتمدات داخل التطبيق"
+                                        "تواصل مباشر وفوري مع الخطابات والأعضاء داخل التطبيق"
                                 },
                                 fontSize = 11.5.sp,
-                                color = TextSecondary
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -255,8 +309,60 @@ private fun ConversationsListView(
             }
         }
 
-        if (!isAuthorizedForMessaging) {
-            // Unverified or Guest Visitor Gate Card
+        if (session.role == UserRole.ADMIN) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardSurface),
+                    border = BorderStroke(1.5.dp, PastelPrimaryBorder),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(PastelPrimaryBg)
+                                .border(1.5.dp, PastelPrimaryBorder, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = ModernPurple,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "المحادثات خاصة ومشفرة بين الأعضاء والخطابات",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "حرصاً على السرية التامة وخصوصية الأعضاء والخطابات، تتم المراسلات بشكل مباشر وخاص بين الأطراف فقط ولا تظهر في حساب الإدارة.",
+                            fontSize = 13.sp,
+                            color = TextSecondary,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 20.sp
+                        )
+                    }
+                }
+            }
+        } else if (!isAuthorizedForMessaging) {
+            // Guest Gate Card (No email verification required — instant login or quick login)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -285,7 +391,7 @@ private fun ConversationsListView(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.MarkEmailRead,
+                                imageVector = Icons.Default.Chat,
                                 contentDescription = null,
                                 tint = ModernPurple,
                                 modifier = Modifier.size(34.dp)
@@ -311,7 +417,7 @@ private fun ConversationsListView(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "للمحافظة على الجدية والخصوصية، يرجى تسجيل الدخول وتأكيد بريدك الإلكتروني لتتمكن من مراسلة الخطابات المعتمدات وحفظ سجل محادثاتك.",
+                                text = "سجّل دخولك أو اختر اسماً سريعاً في ثوانٍ لتتمكن من إرسال واستقبال الرسائل الخاصة مع الخطابات والأعضاء وحفظ محادثاتك.",
                                 fontSize = 13.sp,
                                 color = TextPrimary,
                                 textAlign = TextAlign.Center,
@@ -338,14 +444,14 @@ private fun ConversationsListView(
                                 .testTag("go_to_email_login_btn")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Email,
+                                imageVector = Icons.Default.Person,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "تسجيل الدخول وتأكيد البريد الإلكتروني",
+                                text = "تسجيل الدخول / إنشاء حساب فوري",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
@@ -355,7 +461,7 @@ private fun ConversationsListView(
                         Spacer(modifier = Modifier.height(10.dp))
 
                         Button(
-                            onClick = onNavigateToDirectory,
+                            onClick = onQuickLoginClick,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = PastelPrimaryBg,
@@ -365,11 +471,19 @@ private fun ConversationsListView(
                             elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(44.dp)
+                                .height(46.dp)
+                                .testTag("messages_quick_login_btn")
                         ) {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = ModernPurple,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "تصفح دليل الخطابات المعتمدات",
-                                fontSize = 13.sp,
+                                text = "دخول سريع باسم مستعار",
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = PastelPrimaryText
                             )
@@ -378,7 +492,7 @@ private fun ConversationsListView(
                 }
             }
         } else if (conversations.isEmpty()) {
-            // Authorized user with no conversations yet
+            // Authorized user (account or quick-login) with no conversations yet
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -418,7 +532,7 @@ private fun ConversationsListView(
                             text = if (session.role == UserRole.MATCHMAKER) {
                                 "لا توجد محادثات واردة حتى الآن"
                             } else {
-                                "لا توجد محادثات نشطة حالياً"
+                                "لا توجد محادثات خاصة حالياً"
                             },
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
@@ -430,9 +544,9 @@ private fun ConversationsListView(
 
                         Text(
                             text = if (session.role == UserRole.MATCHMAKER) {
-                                "عندما يقوم أي عضو موثق بمراسلتكِ على أحد عروض الزواج أو من ملفكِ الشخصي، ستظهر المحادثة هنا فوراً للرد عليه."
+                                "عندما يقوم أي عضو بمراسلتكِ على أحد عروض الزواج أو من الدردشة المباشرة، ستظهر المحادثة هنا فوراً للرد عليه."
                             } else {
-                                "يمكنك الضغط على زر '💬 مراسلة الخطابة داخل التطبيق' في أي عرض زواج أو في ملف الخطابة لبدء محادثة خاصة ومباشرة."
+                                "يمكنك بدء محادثة خاصة بالضغط على اسم أي عضو في «دردشة مباشرة»، أو عبر زر مراسلة الخطابة في عروض الزواج ودليل الخطابات."
                             },
                             fontSize = 12.5.sp,
                             color = TextSecondary,
@@ -490,14 +604,11 @@ private fun ConversationsListView(
             ) {
                 items(conversations, key = { it.id }) { conv ->
                     val mm = matchmakersMap[conv.matchmakerId]
-                    val unreadCount = when (session.role) {
-                        UserRole.MATCHMAKER -> conv.unreadByMatchmaker
-                        UserRole.VISITOR -> conv.unreadByVisitor
-                        UserRole.ADMIN -> 0
-                    }
+                    val unreadCount = unreadResolver(conv)
                     ConversationItemCard(
                         conversation = conv,
                         sessionRole = session.role,
+                        myUid = myUid,
                         matchmaker = mm,
                         unreadCount = unreadCount,
                         onClick = { onConversationClick(conv) }
@@ -516,6 +627,7 @@ private fun ConversationsListView(
 private fun ConversationItemCard(
     conversation: ConversationEntity,
     sessionRole: UserRole,
+    myUid: String,
     matchmaker: MatchmakerEntity?,
     unreadCount: Int,
     onClick: () -> Unit
@@ -525,20 +637,33 @@ private fun ConversationItemCard(
         sdf.format(Date(conversation.lastMessageAt))
     }
 
-    val isVisitorView = sessionRole == UserRole.VISITOR
-    val displayTitle = if (isVisitorView) {
-        matchmaker?.fullName ?: conversation.matchmakerName
-    } else if (sessionRole == UserRole.MATCHMAKER) {
-        conversation.visitorName.ifBlank { "عضو باحث عن زواج" }
-    } else {
-        "${conversation.visitorName} ⇄ ${conversation.matchmakerName}"
+    val isPeerChat = conversation.matchmakerId == 0L
+    val iAmFirstParticipant = myUid.isNotBlank() && conversation.visitorUid == myUid
+
+    val displayTitle = when {
+        isPeerChat -> {
+            if (iAmFirstParticipant) {
+                conversation.matchmakerName.ifBlank { "عضو" }
+            } else {
+                conversation.visitorName.ifBlank { "عضو" }
+            }
+        }
+        sessionRole == UserRole.VISITOR -> {
+            matchmaker?.fullName ?: conversation.matchmakerName.ifBlank { "الخطّابة المعتمدة" }
+        }
+        sessionRole == UserRole.MATCHMAKER -> {
+            conversation.visitorName.ifBlank { "عضو باحث عن زواج" }
+        }
+        else -> "${conversation.visitorName} ⇄ ${conversation.matchmakerName}"
     }
 
-    val subtitleInfo = if (isVisitorView) {
-        matchmaker?.city?.let { "خطّابة معتمدة • $it" } ?: "خطّابة معتمدة"
-    } else {
-        conversation.visitorEmail.ifBlank { "بريد إلكتروني موثق ✓" }
+    val subtitleInfo = when {
+        isPeerChat -> "دردشة خاصة • تواصل مباشر"
+        sessionRole == UserRole.VISITOR -> matchmaker?.city?.let { "خطّابة معتمدة • $it" } ?: "خطّابة معتمدة"
+        else -> conversation.visitorEmail.ifBlank { "عضو في التطبيق" }
     }
+
+    val showMatchmakerAvatar = !isPeerChat && sessionRole == UserRole.VISITOR
 
     Card(
         shape = RoundedCornerShape(18.dp),
@@ -561,7 +686,7 @@ private fun ConversationItemCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (isVisitorView) {
+                if (showMatchmakerAvatar) {
                     MatchmakerAvatar(
                         fullName = displayTitle,
                         avatarUrl = matchmaker?.avatarUrl ?: "",
@@ -578,7 +703,7 @@ private fun ConversationItemCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = displayTitle.take(1).ifBlank { "ع" },
+                            text = displayTitle.trim().take(1).ifBlank { "ع" },
                             color = ModernPurple,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp
@@ -605,12 +730,14 @@ private fun ConversationItemCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Icon(
-                                imageVector = Icons.Default.Verified,
-                                contentDescription = null,
-                                tint = ModernPurple,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            if (!isPeerChat) {
+                                Icon(
+                                    imageVector = Icons.Default.Verified,
+                                    contentDescription = null,
+                                    tint = ModernPurple,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
 
                         if (unreadCount > 0) {
@@ -699,6 +826,7 @@ private fun ActiveChatRoomView(
     conversation: ConversationEntity?,
     messages: List<ChatMessageEntity>,
     session: UserSession,
+    activeIdentity: ActiveChatIdentity?,
     matchmaker: MatchmakerEntity?,
     onBack: () -> Unit,
     onSendMessage: (String) -> Unit,
@@ -708,19 +836,30 @@ private fun ActiveChatRoomView(
     var messageInput by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
+    val myUid = activeIdentity?.uid.orEmpty()
     val isVisitorRole = session.role == UserRole.VISITOR
     val mySenderRole = if (isVisitorRole) "visitor" else "matchmaker"
+    val isPeerChat = (conversation?.matchmakerId ?: 0L) == 0L
+    val iAmFirstParticipant = myUid.isNotBlank() && conversation?.visitorUid == myUid
 
-    val headerTitle = when (session.role) {
-        UserRole.VISITOR -> matchmaker?.fullName ?: conversation?.matchmakerName ?: "الخطّابة المعتمدة"
-        UserRole.MATCHMAKER -> conversation?.visitorName ?: "عضو موثق"
-        UserRole.ADMIN -> "${conversation?.visitorName ?: "زائر"} ⇄ ${conversation?.matchmakerName ?: "خطابة"}"
+    val headerTitle = when {
+        isPeerChat -> {
+            if (iAmFirstParticipant) {
+                conversation?.matchmakerName?.ifBlank { "عضو" } ?: "دردشة خاصة"
+            } else {
+                conversation?.visitorName?.ifBlank { "عضو" } ?: "دردشة خاصة"
+            }
+        }
+        session.role == UserRole.VISITOR -> matchmaker?.fullName ?: conversation?.matchmakerName ?: "الخطّابة المعتمدة"
+        session.role == UserRole.MATCHMAKER -> conversation?.visitorName ?: "عضو"
+        else -> "${conversation?.visitorName ?: "زائر"} ⇄ ${conversation?.matchmakerName ?: "خطابة"}"
     }
 
-    val headerSubtitle = when (session.role) {
-        UserRole.VISITOR -> "خطّابة معتمدة • مراسلة فورية ومباشرة"
-        UserRole.MATCHMAKER -> "عضو موثق البريد: ${conversation?.visitorEmail ?: ""}"
-        UserRole.ADMIN -> "إشراف الإدارة"
+    val headerSubtitle = when {
+        isPeerChat -> "دردشة خاصة مباشرة • متصلة الآن"
+        session.role == UserRole.VISITOR -> "خطّابة معتمدة • مراسلة فورية ومباشرة"
+        session.role == UserRole.MATCHMAKER -> conversation?.visitorEmail?.ifBlank { "عضو في التطبيق" } ?: "عضو في التطبيق"
+        else -> "إشراف الإدارة"
     }
 
     // Auto-scroll to newest message
@@ -730,18 +869,25 @@ private fun ActiveChatRoomView(
         }
     }
 
-    val quickReplies = remember(isVisitorRole, conversation?.listingTitle) {
-        if (isVisitorRole) {
-            val listingRef = conversation?.listingTitle?.takeIf { it.isNotBlank() }
-            listOfNotNull(
-                if (listingRef != null) "السلام عليكم، أرغب بالاستفسار عن العرض: ($listingRef)" else null,
-                "السلام عليكم ورحمة الله، أرغب بالتنسيق معكم لطلب زواج شرعي",
-                "هل العرض ما زال متاحاً للتوفيق؟",
-                "ما هي الشروط والتفاصيل المطلوبة؟",
-                "أرغب بالتنسيق للنظرة الشرعية والتواصل مع الأهل"
+    val quickReplies = remember(isVisitorRole, isPeerChat, conversation?.listingTitle) {
+        when {
+            isPeerChat -> listOf(
+                "السلام عليكم ورحمة الله",
+                "أهلاً بك، يسعدني التواصل معك",
+                "هل يمكنني الاستفسار أكثر؟",
+                "بارك الله فيك"
             )
-        } else {
-            listOf(
+            isVisitorRole -> {
+                val listingRef = conversation?.listingTitle?.takeIf { it.isNotBlank() }
+                listOfNotNull(
+                    if (listingRef != null) "السلام عليكم، أرغب بالاستفسار عن العرض: ($listingRef)" else null,
+                    "السلام عليكم ورحمة الله، أرغب بالتنسيق معكم لطلب زواج شرعي",
+                    "هل العرض ما زال متاحاً للتوفيق؟",
+                    "ما هي الشروط والتفاصيل المطلوبة؟",
+                    "أرغب بالتنسيق للنظرة الشرعية والتواصل مع الأهل"
+                )
+            }
+            else -> listOf(
                 "وعليكم السلام ورحمة الله، أهلاً بك، نعم العرض متاح للتوفيق",
                 "حياك الله، يرجى تزويدي بالعمر والمدينة والحالة الاجتماعية والمؤهل",
                 "تم استلام استفسارك، وسأقوم بمراجعة التوافق والرد عليك بالتفاصيل",
@@ -787,7 +933,7 @@ private fun ActiveChatRoomView(
                             )
                         }
 
-                        if (isVisitorRole) {
+                        if (!isPeerChat && isVisitorRole) {
                             MatchmakerAvatar(
                                 fullName = headerTitle,
                                 avatarUrl = matchmaker?.avatarUrl ?: "",
@@ -804,7 +950,7 @@ private fun ActiveChatRoomView(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = headerTitle.take(1).ifBlank { "ع" },
+                                    text = headerTitle.trim().take(1).ifBlank { "ع" },
                                     color = ModernPurple,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp
@@ -825,12 +971,14 @@ private fun ActiveChatRoomView(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Icon(
-                                    imageVector = Icons.Default.Verified,
-                                    contentDescription = null,
-                                    tint = ModernPurple,
-                                    modifier = Modifier.size(15.dp)
-                                )
+                                if (!isPeerChat) {
+                                    Icon(
+                                        imageVector = Icons.Default.Verified,
+                                        contentDescription = null,
+                                        tint = ModernPurple,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                             }
                             Text(
                                 text = headerSubtitle,
@@ -843,7 +991,7 @@ private fun ActiveChatRoomView(
                         }
                     }
 
-                    if (isVisitorRole && conversation != null && conversation.matchmakerId > 0L) {
+                    if (!isPeerChat && isVisitorRole && conversation != null && conversation.matchmakerId > 0L) {
                         Surface(
                             onClick = { onOpenMatchmakerProfile(conversation.matchmakerId) },
                             shape = RoundedCornerShape(50.dp),
@@ -946,7 +1094,7 @@ private fun ActiveChatRoomView(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "اكتب رسالتك بالأسفل أو اختر إحدى عبارات الاستفسار السريعة لإرسالها فوراً.",
+                                text = "اكتب رسالتك بالأسفل أو اختر إحدى العبارات السريعة لإرسالها فوراً.",
                                 fontSize = 12.sp,
                                 color = TextSecondary,
                                 textAlign = TextAlign.Center
@@ -956,7 +1104,11 @@ private fun ActiveChatRoomView(
                 }
             } else {
                 items(messages, key = { it.id }) { msg ->
-                    val isMine = msg.senderRole == mySenderRole
+                    val isMine = if (myUid.isNotBlank() && msg.senderId.isNotBlank()) {
+                        msg.senderId == myUid
+                    } else {
+                        msg.senderRole == mySenderRole
+                    }
                     ChatMessageBubble(
                         message = msg,
                         isMine = isMine
@@ -1148,8 +1300,8 @@ private fun ChatMessageBubble(
 }
 
 /**
- * Modal Alert Dialog shown whenever an unauthenticated or unverified visitor taps
- * "💬 مراسلة الخطابة داخل التطبيق" on any listing or matchmaker profile.
+ * Simple Sign-In prompt shown ONLY when a completely unauthenticated guest (no account and no quick login)
+ * tries to start a private conversation. Never blocks registered users or asks for email verification.
  */
 @Composable
 fun EmailVerificationRequiredDialog(
@@ -1170,8 +1322,8 @@ fun EmailVerificationRequiredDialog(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.MarkEmailRead,
-                    contentDescription = "تأكيد البريد الإلكتروني",
+                    imageVector = Icons.Default.Chat,
+                    contentDescription = "تسجيل الدخول للمراسلة",
                     tint = ModernPurple,
                     modifier = Modifier.size(28.dp)
                 )
@@ -1179,7 +1331,7 @@ fun EmailVerificationRequiredDialog(
         },
         title = {
             Text(
-                text = "تأكيد البريد الإلكتروني مطلوب للمراسلة",
+                text = "تسجيل الدخول لبدء المراسلة",
                 fontSize = 16.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary,
@@ -1199,7 +1351,7 @@ fun EmailVerificationRequiredDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "للمحافظة على الجدية والخصوصية، يرجى تسجيل الدخول وتأكيد بريدك الإلكتروني لتتمكن من مراسلة الخطابات المعتمدات وحفظ سجل محادثاتك.",
+                        text = "يرجى تسجيل الدخول أو إنشاء حسابك فوراً لتتمكن من مراسلة الخطابات المعتمدات وحفظ سجل محادثاتك بأمان.",
                         fontSize = 13.5.sp,
                         color = TextPrimary,
                         textAlign = TextAlign.Center,
@@ -1221,18 +1373,18 @@ fun EmailVerificationRequiredDialog(
                 border = BorderStroke(1.5.dp, ModernPurpleDark),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp)
+                    .height(48.dp)
                     .testTag("dialog_go_to_email_auth_btn")
             ) {
                 Icon(
-                    imageVector = Icons.Default.Email,
+                    imageVector = Icons.Default.Person,
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "تسجيل الدخول / تأكيد البريد الإلكتروني",
+                    text = "تسجيل الدخول / إنشاء حساب فوري",
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White

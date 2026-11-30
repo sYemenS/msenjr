@@ -41,6 +41,7 @@ data class ChatMessageEntity(
     val senderId: String,
     val senderName: String,
     val senderRole: String, // "visitor" | "matchmaker"
+    val receiverId: String = "",
     val text: String,
     val status: String = "sent", // "sent" | "delivered" | "read"
     val createdAt: Long = System.currentTimeMillis()

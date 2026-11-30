@@ -16,6 +16,7 @@ import com.example.data.model.MarriageListingEntity
 import com.example.data.model.MatchmakerEntity
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -32,6 +33,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class CloudStatus {
     INITIALIZING,
@@ -60,6 +63,9 @@ object FirestoreSyncManager {
 
     private const val KEY_DYNAMIC_APP_NAME = "dynamic_app_name"
     private const val KEY_ACTIVE_LAUNCHER_ALIAS = "active_launcher_alias"
+    private const val KEY_BACKUP_CONVERSATIONS_JSON = "backup_conversations_json"
+    private const val KEY_BACKUP_MESSAGES_JSON = "backup_messages_json"
+    private const val TARGET_PROJECT_ID = "aistudioarabmatchmakerzwjapp"
 
     private var appContext: Context? = null
     private var prefs: SharedPreferences? = null
@@ -114,34 +120,11 @@ object FirestoreSyncManager {
         }
 
         try {
-            val explicitOptions = FirebaseOptions.Builder()
-                .setApplicationId("1:784251961438:android:6b7575cfca57e2c50474cf")
-                .setApiKey("AIzaSyDlBw3iJ_VbaAfFP8aTiq7-PoMrwuk5SNw")
-                .setProjectId("aistudioarabmatchmakerzwjapp")
-                .setStorageBucket("aistudioarabmatchmakerzwjapp.firebasestorage.app")
-                .setGcmSenderId("784251961438")
-                .build()
-
-            val apps = FirebaseApp.getApps(context)
-            if (apps.isEmpty()) {
-                val options = try {
-                    FirebaseOptions.fromResource(context)
-                } catch (_: Exception) {
-                    null
-                }
-
-                if (options != null) {
-                    FirebaseApp.initializeApp(context, options)
-                    Log.d(TAG, "Firebase initialized from resources")
-                } else {
-                    FirebaseApp.initializeApp(context, explicitOptions)
-                    Log.d(TAG, "Firebase initialized with active explicit options")
-                }
-            }
+            val app = ensureFirebaseApp(context)
 
             // Configure Firestore settings
             try {
-                val db = FirebaseFirestore.getInstance()
+                val db = if (app != null) FirebaseFirestore.getInstance(app) else FirebaseFirestore.getInstance()
                 val settings = FirebaseFirestoreSettings.Builder()
                     .setLocalCacheSettings(PersistentCacheSettings.newBuilder().build())
                     .build()
@@ -159,10 +142,78 @@ object FirestoreSyncManager {
         }
     }
 
+    private fun buildProjectOptions(): FirebaseOptions {
+        return FirebaseOptions.Builder()
+            .setApplicationId("1:784251961438:android:6b7575cfca57e2c50474cf")
+            .setApiKey("AIzaSyDlBw3iJ_VbaAfFP8aTiq7-PoMrwuk5SNw")
+            .setProjectId(TARGET_PROJECT_ID)
+            .setStorageBucket("aistudioarabmatchmakerzwjapp.firebasestorage.app")
+            .setGcmSenderId("784251961438")
+            .build()
+    }
+
+    fun ensureFirebaseApp(context: Context? = appContext): FirebaseApp? {
+        return try {
+            val explicitOptions = buildProjectOptions()
+            val ctx = context?.applicationContext ?: appContext
+            if (ctx != null) {
+                val existingApps = FirebaseApp.getApps(ctx)
+                val matchingDefault = existingApps.firstOrNull {
+                    it.name == FirebaseApp.DEFAULT_APP_NAME &&
+                        it.options.projectId == TARGET_PROJECT_ID &&
+                        !it.options.apiKey.isNullOrBlank()
+                }
+                if (matchingDefault != null) {
+                    return matchingDefault
+                }
+                val matchingNamed = existingApps.firstOrNull {
+                    it.options.projectId == TARGET_PROJECT_ID &&
+                        !it.options.apiKey.isNullOrBlank()
+                }
+                if (matchingNamed != null) {
+                    return matchingNamed
+                }
+                if (existingApps.isEmpty()) {
+                    return FirebaseApp.initializeApp(ctx, explicitOptions)
+                }
+                return try {
+                    FirebaseApp.getInstance(TARGET_PROJECT_ID)
+                } catch (_: Exception) {
+                    FirebaseApp.initializeApp(ctx, explicitOptions, TARGET_PROJECT_ID)
+                }
+            }
+            FirebaseApp.getInstance()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to ensure FirebaseApp for $TARGET_PROJECT_ID: ${e.message}")
+            try {
+                FirebaseApp.getInstance()
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    fun getFirebaseAuth(context: Context? = appContext): FirebaseAuth {
+        val app = ensureFirebaseApp(context)
+        val auth = if (app != null) {
+            FirebaseAuth.getInstance(app)
+        } else {
+            FirebaseAuth.getInstance()
+        }
+        try {
+            auth.setLanguageCode("ar")
+        } catch (_: Exception) {}
+        return auth
+    }
+
     private fun getFirestore(): FirebaseFirestore? {
         return try {
-            FirebaseApp.getInstance()
-            FirebaseFirestore.getInstance()
+            val app = ensureFirebaseApp(appContext)
+            if (app != null) {
+                FirebaseFirestore.getInstance(app)
+            } else {
+                FirebaseFirestore.getInstance()
+            }
         } catch (e: Exception) {
             Log.d(TAG, "Firestore not available: ${e.message}")
             null
@@ -827,6 +878,7 @@ object FirestoreSyncManager {
                 senderId = doc.getString("senderId") ?: "",
                 senderName = doc.getString("senderName") ?: "",
                 senderRole = doc.getString("senderRole") ?: "visitor",
+                receiverId = doc.getString("receiverId") ?: "",
                 text = doc.getString("text") ?: "",
                 status = doc.getString("status") ?: "sent",
                 createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
@@ -834,6 +886,145 @@ object FirestoreSyncManager {
         } catch (e: Exception) {
             Log.w(TAG, "Failed to parse message doc ${doc.id}", e)
             null
+        }
+    }
+
+    @Synchronized
+    private fun saveConversationsBackupToPrefs(conversations: List<ConversationEntity>) {
+        val sp = prefs ?: return
+        try {
+            val existingRaw = sp.getString(KEY_BACKUP_CONVERSATIONS_JSON, "[]") ?: "[]"
+            val existingArr = JSONArray(existingRaw)
+            val map = linkedMapOf<String, JSONObject>()
+            for (i in 0 until existingArr.length()) {
+                val obj = existingArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                if (id.isNotBlank()) map[id] = obj
+            }
+            for (c in conversations) {
+                val obj = JSONObject().apply {
+                    put("id", c.id)
+                    put("visitorUid", c.visitorUid)
+                    put("visitorName", c.visitorName)
+                    put("visitorEmail", c.visitorEmail)
+                    put("matchmakerId", c.matchmakerId)
+                    put("matchmakerUsername", c.matchmakerUsername)
+                    put("matchmakerName", c.matchmakerName)
+                    if (c.listingId != null) put("listingId", c.listingId)
+                    if (c.listingTitle != null) put("listingTitle", c.listingTitle)
+                    put("lastMessage", c.lastMessage)
+                    put("lastMessageAt", c.lastMessageAt)
+                    put("unreadByVisitor", c.unreadByVisitor)
+                    put("unreadByMatchmaker", c.unreadByMatchmaker)
+                    put("createdAt", c.createdAt)
+                }
+                map[c.id] = obj
+            }
+            val outArr = JSONArray()
+            map.values.forEach { outArr.put(it) }
+            sp.edit().putString(KEY_BACKUP_CONVERSATIONS_JSON, outArr.toString()).apply()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to save conversations backup to SharedPreferences", e)
+        }
+    }
+
+    @Synchronized
+    private fun saveMessagesBackupToPrefs(messages: List<ChatMessageEntity>) {
+        val sp = prefs ?: return
+        try {
+            val existingRaw = sp.getString(KEY_BACKUP_MESSAGES_JSON, "[]") ?: "[]"
+            val existingArr = JSONArray(existingRaw)
+            val map = linkedMapOf<String, JSONObject>()
+            for (i in 0 until existingArr.length()) {
+                val obj = existingArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                if (id.isNotBlank()) map[id] = obj
+            }
+            for (m in messages) {
+                val obj = JSONObject().apply {
+                    put("id", m.id)
+                    put("conversationId", m.conversationId)
+                    put("senderId", m.senderId)
+                    put("senderName", m.senderName)
+                    put("senderRole", m.senderRole)
+                    put("receiverId", m.receiverId)
+                    put("text", m.text)
+                    put("status", m.status)
+                    put("createdAt", m.createdAt)
+                }
+                map[m.id] = obj
+            }
+            val outArr = JSONArray()
+            map.values.forEach { outArr.put(it) }
+            sp.edit().putString(KEY_BACKUP_MESSAGES_JSON, outArr.toString()).apply()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to save messages backup to SharedPreferences", e)
+        }
+    }
+
+    suspend fun restoreConversationsAndMessagesFromPrefs(messagingDao: MessagingDao) = withContext(Dispatchers.IO) {
+        val sp = prefs ?: return@withContext
+        try {
+            val convRaw = sp.getString(KEY_BACKUP_CONVERSATIONS_JSON, "[]") ?: "[]"
+            val convArr = JSONArray(convRaw)
+            val convList = mutableListOf<ConversationEntity>()
+            for (i in 0 until convArr.length()) {
+                val obj = convArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                val visitorUid = obj.optString("visitorUid")
+                if (id.isBlank() || visitorUid.isBlank()) continue
+                val listingId = if (obj.has("listingId") && !obj.isNull("listingId")) obj.optLong("listingId") else null
+                val listingTitle = if (obj.has("listingTitle") && !obj.isNull("listingTitle")) obj.optString("listingTitle") else null
+                convList.add(
+                    ConversationEntity(
+                        id = id,
+                        visitorUid = visitorUid,
+                        visitorName = obj.optString("visitorName", "زائر موثق"),
+                        visitorEmail = obj.optString("visitorEmail", ""),
+                        matchmakerId = obj.optLong("matchmakerId", 0L),
+                        matchmakerUsername = obj.optString("matchmakerUsername", ""),
+                        matchmakerName = obj.optString("matchmakerName", "خطّابة معتمدة"),
+                        listingId = listingId,
+                        listingTitle = listingTitle,
+                        lastMessage = obj.optString("lastMessage", ""),
+                        lastMessageAt = obj.optLong("lastMessageAt", System.currentTimeMillis()),
+                        unreadByVisitor = obj.optInt("unreadByVisitor", 0),
+                        unreadByMatchmaker = obj.optInt("unreadByMatchmaker", 0),
+                        createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                    )
+                )
+            }
+            if (convList.isNotEmpty()) {
+                messagingDao.insertConversations(convList)
+            }
+
+            val msgRaw = sp.getString(KEY_BACKUP_MESSAGES_JSON, "[]") ?: "[]"
+            val msgArr = JSONArray(msgRaw)
+            val msgList = mutableListOf<ChatMessageEntity>()
+            for (i in 0 until msgArr.length()) {
+                val obj = msgArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                val convId = obj.optString("conversationId")
+                if (id.isBlank() || convId.isBlank()) continue
+                msgList.add(
+                    ChatMessageEntity(
+                        id = id,
+                        conversationId = convId,
+                        senderId = obj.optString("senderId", ""),
+                        senderName = obj.optString("senderName", ""),
+                        senderRole = obj.optString("senderRole", "visitor"),
+                        receiverId = obj.optString("receiverId", ""),
+                        text = obj.optString("text", ""),
+                        status = obj.optString("status", "sent"),
+                        createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                    )
+                )
+            }
+            if (msgList.isNotEmpty()) {
+                messagingDao.insertMessages(msgList)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to restore conversations/messages from SharedPreferences", e)
         }
     }
 
@@ -865,6 +1056,7 @@ object FirestoreSyncManager {
                         val parsed = snapshot.documents.mapNotNull { parseConversationDoc(it) }
                         if (parsed.isNotEmpty()) {
                             messagingDao.insertConversations(parsed)
+                            saveConversationsBackupToPrefs(parsed)
                         }
                     }
                 }
@@ -893,6 +1085,7 @@ object FirestoreSyncManager {
                             val parsed = snapshot.documents.mapNotNull { parseConversationDoc(it) }
                             if (parsed.isNotEmpty()) {
                                 messagingDao.insertConversations(parsed)
+                                saveConversationsBackupToPrefs(parsed)
                             }
                         }
                     }
@@ -912,6 +1105,7 @@ object FirestoreSyncManager {
                             val parsed = snapshot.documents.mapNotNull { parseConversationDoc(it) }
                             if (parsed.isNotEmpty()) {
                                 messagingDao.insertConversations(parsed)
+                                saveConversationsBackupToPrefs(parsed)
                             }
                         }
                     }
@@ -937,6 +1131,7 @@ object FirestoreSyncManager {
                         val parsed = snapshot.documents.mapNotNull { parseConversationDoc(it) }
                         if (parsed.isNotEmpty()) {
                             messagingDao.insertConversations(parsed)
+                            saveConversationsBackupToPrefs(parsed)
                         }
                     }
                 }
@@ -974,6 +1169,7 @@ object FirestoreSyncManager {
                         val msgs = snapshot.documents.mapNotNull { parseChatMessageDoc(it, conversationId) }
                         if (msgs.isNotEmpty()) {
                             messagingDao.insertMessages(msgs)
+                            saveMessagesBackupToPrefs(msgs)
                             val hasUnreadIncoming = msgs.any { it.senderRole != readerRole && it.status != "read" }
                             if (hasUnreadIncoming && (readerRole == "visitor" || readerRole == "matchmaker")) {
                                 markConversationAsReadInCloudAndLocal(conversationId, readerRole, messagingDao)
@@ -996,6 +1192,7 @@ object FirestoreSyncManager {
                         val msgs = snapshot.documents.mapNotNull { parseChatMessageDoc(it, conversationId) }
                         if (msgs.isNotEmpty()) {
                             messagingDao.insertMessages(msgs)
+                            saveMessagesBackupToPrefs(msgs)
                             val hasUnreadIncoming = msgs.any { it.senderRole != readerRole && it.status != "read" }
                             if (hasUnreadIncoming && (readerRole == "visitor" || readerRole == "matchmaker")) {
                                 markConversationAsReadInCloudAndLocal(conversationId, readerRole, messagingDao)
@@ -1024,6 +1221,7 @@ object FirestoreSyncManager {
             conversation
         }
         messagingDao.insertConversation(merged)
+        saveConversationsBackupToPrefs(listOf(merged))
 
         val db = getFirestore()
         if (db != null) {
@@ -1042,6 +1240,7 @@ object FirestoreSyncManager {
                             listingTitle = conversation.listingTitle ?: cloudConv.listingTitle
                         )
                         messagingDao.insertConversation(updated)
+                        saveConversationsBackupToPrefs(listOf(updated))
                         if (conversation.listingId != null && cloudConv.listingId != conversation.listingId) {
                             docRef.set(
                                 mapOf(
@@ -1092,9 +1291,11 @@ object FirestoreSyncManager {
             unreadByVisitor = if (!isVisitorSender) conversation.unreadByVisitor + 1 else conversation.unreadByVisitor
         )
 
-        // 1. Save immediately in local Room so no message is ever lost
+        // 1. Save immediately in local Room and SharedPreferences backup so no message is ever lost
         messagingDao.insertConversation(updatedConv)
         messagingDao.insertMessage(message)
+        saveConversationsBackupToPrefs(listOf(updatedConv))
+        saveMessagesBackupToPrefs(listOf(message))
 
         // 2. Push to Firestore (`conversations/{convId}`, subcollection `messages`, and top-level `messages`)
         val db = getFirestore() ?: return@withContext
@@ -1126,6 +1327,7 @@ object FirestoreSyncManager {
                 "senderId" to deliveredMsg.senderId,
                 "senderName" to deliveredMsg.senderName,
                 "senderRole" to deliveredMsg.senderRole,
+                "receiverId" to deliveredMsg.receiverId,
                 "text" to deliveredMsg.text,
                 "status" to deliveredMsg.status,
                 "createdAt" to deliveredMsg.createdAt
@@ -1149,6 +1351,7 @@ object FirestoreSyncManager {
                 .await()
 
             messagingDao.insertMessage(deliveredMsg)
+            saveMessagesBackupToPrefs(listOf(deliveredMsg))
         } catch (e: Exception) {
             Log.e(TAG, "Failed to push chat message to Firestore: ${e.message}", e)
         }

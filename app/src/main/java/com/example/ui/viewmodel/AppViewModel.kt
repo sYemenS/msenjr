@@ -2,10 +2,12 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.billing.PlayBillingManager
 import com.example.data.local.AppDatabase
+import com.example.data.model.ActiveChatIdentity
 import com.example.data.model.ChatMessageEntity
 import com.example.data.model.ConversationEntity
 import com.example.data.model.DirectInquiryEntity
@@ -13,18 +15,24 @@ import com.example.data.model.LauncherAliasOption
 import com.example.data.model.ListingWithMatchmaker
 import com.example.data.model.MarriageListingEntity
 import com.example.data.model.MatchmakerEntity
+import com.example.data.model.PrivateChatTarget
+import com.example.data.model.PublicChatMessage
+import com.example.data.model.QuickChatUser
 import com.example.data.model.UserRole
 import com.example.data.model.UserSession
+import com.example.data.model.containsDisallowedLiveChatLink
 import com.example.data.model.formatShortCountryName
 import com.example.data.model.matchesArabicCountryFilter
 import com.example.data.model.normalizeArabicText
 import com.example.data.remote.CloudStatus
 import com.example.data.remote.FirestoreSyncManager
+import com.example.data.remote.SupabaseSyncManager
 import com.example.data.repository.MatchmakerRepository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +46,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
@@ -66,6 +75,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_SESSION_VISITOR_UID = "session_visitor_uid"
         private const val KEY_SESSION_VISITOR_EMAIL = "session_visitor_email"
         private const val KEY_SESSION_VISITOR_VERIFIED = "session_visitor_email_verified"
+        private const val KEY_QUICK_USER_ID = "quick_user_id"
+        private const val KEY_QUICK_USER_NAME = "quick_user_name"
+        private const val KEY_QUICK_CHAT_UID_LEGACY = "quick_chat_user_uid"
+        private const val KEY_QUICK_CHAT_NAME_LEGACY = "quick_chat_user_name"
+        private const val KEY_BLOCKED_USER_IDS = "supabase_blocked_user_ids"
     }
 
     private val prefs = application.getSharedPreferences("arab_matchmaker_prefs", Context.MODE_PRIVATE)
@@ -279,16 +293,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _isAuthLoading = MutableStateFlow(false)
     val isAuthLoading: StateFlow<Boolean> = _isAuthLoading.asStateFlow()
 
+    // =========================================================================
+    // Public Live Chat & Quick Access State (Supabase)
+    // =========================================================================
+
+    private val _quickChatUser = MutableStateFlow<QuickChatUser?>(loadPersistedQuickChatUser())
+    val quickChatUser: StateFlow<QuickChatUser?> = _quickChatUser.asStateFlow()
+
+    val activeChatIdentity: StateFlow<ActiveChatIdentity?> = combine(
+        _session,
+        _currentMatchmaker,
+        _quickChatUser
+    ) { sess, mm, quick ->
+        resolveChatIdentity(sess, mm, quick)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        resolveChatIdentity(_session.value, _currentMatchmaker.value, _quickChatUser.value)
+    )
+
     val userConversations: StateFlow<List<ConversationEntity>> = combine(
         _session,
-        _currentMatchmaker
-    ) { sess, mm ->
-        sess to mm
-    }.flatMapLatest { (sess, mm) ->
+        _currentMatchmaker,
+        _quickChatUser
+    ) { sess, mm, quick ->
+        Triple(sess, mm, quick)
+    }.flatMapLatest { (sess, mm, quick) ->
         when (sess.role) {
             UserRole.VISITOR -> {
-                if (sess.isVerifiedVisitor) {
-                    messagingDao.getConversationsForVisitor(sess.visitorUid)
+                val activeUid = when {
+                    sess.visitorUid.isNotBlank() -> sess.visitorUid
+                    quick != null && quick.uid.isNotBlank() -> quick.uid
+                    else -> ""
+                }
+                if (activeUid.isNotBlank()) {
+                    messagingDao.getConversationsForParticipant(activeUid)
                 } else {
                     flowOf(emptyList())
                 }
@@ -296,8 +335,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             UserRole.MATCHMAKER -> {
                 val mmId = mm?.id ?: sess.matchmakerId ?: -1L
                 val mmUsername = mm?.username ?: (prefs.getString(KEY_SESSION_MM_USERNAME, "") ?: "")
+                val participantUid = "matchmaker_$mmId"
                 if (mmId > 0L || mmUsername.isNotBlank()) {
-                    messagingDao.getConversationsForMatchmaker(mmId, mmUsername)
+                    messagingDao.getConversationsForMatchmaker(mmId, mmUsername, participantUid)
                 } else {
                     flowOf(emptyList())
                 }
@@ -310,12 +350,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val totalUnreadMessagesCount: StateFlow<Int> = combine(
         userConversations,
-        _session
-    ) { convs, sess ->
-        when (sess.role) {
-            UserRole.VISITOR -> if (sess.isVerifiedVisitor) convs.sumOf { it.unreadByVisitor } else 0
-            UserRole.MATCHMAKER -> convs.sumOf { it.unreadByMatchmaker }
-            UserRole.ADMIN -> 0
+        _session,
+        _currentMatchmaker,
+        _quickChatUser
+    ) { convs, sess, mm, quick ->
+        val identity = resolveChatIdentity(sess, mm, quick)
+        if (identity == null || sess.role == UserRole.ADMIN) {
+            0
+        } else {
+            convs.sumOf { conv ->
+                unreadCountForUser(conv, sess, mm, identity.uid)
+            }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
@@ -331,6 +376,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             else messagingDao.getMessagesForConversation(convId)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val _showQuickLoginModal = MutableStateFlow(false)
+    val showQuickLoginModal: StateFlow<Boolean> = _showQuickLoginModal.asStateFlow()
+
+    private val _isQuickLoginLoading = MutableStateFlow(false)
+    val isQuickLoginLoading: StateFlow<Boolean> = _isQuickLoginLoading.asStateFlow()
+
+    private val _rawLiveChatMessages = MutableStateFlow<List<PublicChatMessage>>(emptyList())
+
+    private val _blockedUserIds = MutableStateFlow<Set<String>>(loadBlockedUserIds())
+    val blockedUserIds: StateFlow<Set<String>> = _blockedUserIds.asStateFlow()
+
+    val liveChatMessages: StateFlow<List<PublicChatMessage>> = combine(
+        _rawLiveChatMessages,
+        _blockedUserIds
+    ) { messages, blocked ->
+        if (blocked.isEmpty()) messages
+        else messages.filterNot { it.senderId in blocked }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _isLoadingLiveChat = MutableStateFlow(false)
+    val isLoadingLiveChat: StateFlow<Boolean> = _isLoadingLiveChat.asStateFlow()
+
+    private val _isSendingLiveChat = MutableStateFlow(false)
+    val isSendingLiveChat: StateFlow<Boolean> = _isSendingLiveChat.asStateFlow()
+
+    private val _liveChatError = MutableStateFlow<String?>(null)
+    val liveChatError: StateFlow<String?> = _liveChatError.asStateFlow()
+
     init {
         FirestoreSyncManager.init(application)
         FirestoreSyncManager.startRealtimeSync(
@@ -344,13 +417,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             loadMatchmakerData(initialSession.matchmakerId)
         } else if (initialSession.role == UserRole.ADMIN) {
             FirestoreSyncManager.startConversationsSyncForAdmin(viewModelScope, messagingDao)
-        } else if (initialSession.isVerifiedVisitor) {
+        } else if (initialSession.visitorUid.isNotBlank()) {
             FirestoreSyncManager.startConversationsSyncForVisitor(
                 viewModelScope,
                 initialSession.visitorUid,
                 messagingDao
             )
         }
+
+        // Background Supabase private conversations sync loop so unread badge stays live everywhere
+        viewModelScope.launch {
+            while (isActive) {
+                val id = getCurrentChatIdentity()
+                if (id != null) {
+                    refreshPrivateConversationsFromSupabase()
+                }
+                delay(6000L)
+            }
+        }
+
         viewModelScope.launch {
             repository.checkAndSeedIfEmpty()
             // Re-verify and refresh persisted session from DB/Cloud after initial seed/sync
@@ -374,7 +459,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     saveMatchmakerSessionToPrefs(dbMatchmaker)
                     loadMatchmakerData(dbMatchmaker.id)
                 } else if (_currentMatchmaker.value != null) {
-                    // Ensure cached matchmaker exists in local Room so listings/profile work seamlessly offline
                     val snapshot = _currentMatchmaker.value!!
                     loadMatchmakerData(snapshot.id)
                 }
@@ -388,35 +472,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         try {
             val authUser = FirebaseAuth.getInstance().currentUser
             if (authUser != null) {
-                try {
-                    authUser.reload().await()
-                } catch (_: Exception) {
-                    // Ignore offline reload error and rely on cached user state
-                }
-                val refreshed = FirebaseAuth.getInstance().currentUser
-                if (refreshed != null && refreshed.isEmailVerified) {
-                    val uid = refreshed.uid
-                    val email = refreshed.email ?: prefs.getString(KEY_SESSION_VISITOR_EMAIL, "") ?: ""
-                    val cloudName = FirestoreSyncManager.fetchVerifiedVisitorNameFromCloud(uid)
-                    val savedName = prefs.getString("visitor_name_for_$uid", null)
-                        ?: prefs.getString(KEY_SESSION_VISITOR_NAME, null)
-                    val finalName = cloudName
-                        ?: refreshed.displayName?.takeIf { it.isNotBlank() }
-                        ?: savedName?.takeIf { it.isNotBlank() && it != "زائر كريم" }
-                        ?: email.substringBefore("@").ifBlank { "زائر موثق" }
+                val uid = authUser.uid
+                val email = authUser.email ?: prefs.getString(KEY_SESSION_VISITOR_EMAIL, "") ?: ""
+                val cloudName = FirestoreSyncManager.fetchVerifiedVisitorNameFromCloud(uid)
+                val savedName = prefs.getString("visitor_name_for_$uid", null)
+                    ?: prefs.getString(KEY_SESSION_VISITOR_NAME, null)
+                val finalName = cloudName
+                    ?: authUser.displayName?.takeIf { it.isNotBlank() }
+                    ?: savedName?.takeIf { it.isNotBlank() && it != "زائر كريم" }
+                    ?: email.substringBefore("@").ifBlank { "عضو" }
 
-                    val verifiedSession = UserSession(
-                        role = UserRole.VISITOR,
-                        visitorName = finalName,
-                        visitorUid = uid,
-                        visitorEmail = email,
-                        isEmailVerified = true
-                    )
-                    _session.value = verifiedSession
-                    saveVerifiedVisitorSessionToPrefs(uid, finalName, email)
-                    FirestoreSyncManager.saveVerifiedVisitorToCloud(uid, finalName, email)
-                    FirestoreSyncManager.startConversationsSyncForVisitor(viewModelScope, uid, messagingDao)
-                }
+                val activeSession = UserSession(
+                    role = UserRole.VISITOR,
+                    visitorName = finalName,
+                    visitorUid = uid,
+                    visitorEmail = email,
+                    isEmailVerified = true
+                )
+                _session.value = activeSession
+                saveVerifiedVisitorSessionToPrefs(uid, finalName, email)
+                FirestoreSyncManager.saveVerifiedVisitorToCloud(uid, finalName, email)
+                FirestoreSyncManager.startConversationsSyncForVisitor(viewModelScope, uid, messagingDao)
+                SupabaseSyncManager.upsertUser(
+                    uid = uid,
+                    displayName = finalName,
+                    role = "member",
+                    email = email,
+                    isQuickGuest = false
+                )
             }
         } catch (_: Exception) {
             // Keep existing persisted session if FirebaseAuth is offline
@@ -654,8 +737,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Visitor Registration via FirebaseAuth with Mandatory Email Verification (`sendEmailVerification()`).
-     * Does NOT activate the user session until the user verifies their email link.
+     * Instant Visitor Registration: creates the account and immediately activates the session
+     * without requiring or sending any email verification link.
+     * Persists the user in Supabase `users`, local SharedPreferences, and Firebase Auth/Firestore.
      */
     fun registerVisitorWithEmail(
         name: String,
@@ -666,8 +750,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val cleanName = name.trim()
         val cleanEmail = email.trim()
-        if (cleanName.isBlank()) {
-            val msg = "يرجى إدخال الاسم أو الكنية"
+        if (cleanName.length < 2) {
+            val msg = "يرجى إدخال الاسم أو الكنية (حرفان على الأقل)"
             emitMessage(msg)
             onError(msg)
             return
@@ -692,30 +776,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 auth.setLanguageCode("ar")
                 val result = auth.createUserWithEmailAndPassword(cleanEmail, password).await()
                 val user = result.user
+                val uid = user?.uid ?: UUID.randomUUID().toString()
+
+                prefs.edit()
+                    .putString("visitor_name_for_$uid", cleanName)
+                    .putString("visitor_name_for_email_${cleanEmail.lowercase()}", cleanName)
+                    .apply()
+
                 if (user != null) {
-                    prefs.edit()
-                        .putString("visitor_name_for_${user.uid}", cleanName)
-                        .putString("visitor_name_for_email_${cleanEmail.lowercase()}", cleanName)
-                        .apply()
                     try {
                         val profileUpdates = UserProfileChangeRequest.Builder()
                             .setDisplayName(cleanName)
                             .build()
                         user.updateProfile(profileUpdates).await()
                     } catch (_: Exception) {}
-
-                    user.sendEmailVerification().await()
-                    // Keep user signed out of active app session until verified
-                    auth.signOut()
-
-                    val verificationMessage = "تم إرسال رابط التفعيل إلى بريدك الإلكتروني. يرجى فتح بريدك (وتفقد الرسائل غير المرغوب فيها Spam/Junk) والضغط على رابط التأكيد ثم العودة لتسجيل الدخول."
-                    emitMessage("تم إرسال رابط التفعيل إلى بريدك الإلكتروني بنجاح")
-                    onVerificationSent(verificationMessage)
-                } else {
-                    val msg = "تعذر إنشاء الحساب، يرجى المحاولة مرة أخرى"
-                    emitMessage(msg)
-                    onError(msg)
                 }
+
+                // Immediately activate and persist account without email verification
+                completeVerifiedVisitorLogin(
+                    uid = uid,
+                    email = cleanEmail,
+                    displayName = cleanName,
+                    fallbackName = cleanName
+                )
+                onVerificationSent("تم إنشاء حسابك وتسجيل دخولك بنجاح")
             } catch (e: Exception) {
                 val arabicErr = translateFirebaseAuthError(e)
                 emitMessage(arabicErr)
@@ -727,15 +811,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Visitor Sign-In via FirebaseAuth with Mandatory `user.isEmailVerified` enforcement.
-     * If `isEmailVerified == false`, blocks login and triggers `onUnverifiedBlocked`.
+     * Instant Visitor Sign-In without email verification blocking.
      */
     fun loginVisitorWithEmail(
         email: String,
         password: String,
         fallbackName: String = "",
         onVerifiedSuccess: () -> Unit,
-        onUnverifiedBlocked: (String) -> Unit,
+        onUnverifiedBlocked: (String) -> Unit = {},
         onError: (String) -> Unit
     ) {
         val cleanEmail = email.trim()
@@ -760,24 +843,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                try {
-                    user.reload().await()
-                } catch (_: Exception) {}
-
-                val refreshedUser = auth.currentUser ?: user
-                if (!refreshedUser.isEmailVerified) {
-                    // Strictly block login when email is not verified
-                    val unverifiedMsg = "بريدك الإلكتروني ($cleanEmail) غير مؤكد بعد. يرجى فتح بريدك الإلكتروني (أو مجلد Spam/Junk) والضغط على رابط التفعيل أولاً."
-                    emitMessage("يرجى تأكيد بريدك الإلكتروني أولاً لتفعيل الدخول")
-                    onUnverifiedBlocked(unverifiedMsg)
-                    return@launch
-                }
-
-                // Email is verified! Activate session and persist in Firestore `users` collection
+                // Immediately activate account without checking email verification
                 completeVerifiedVisitorLogin(
-                    uid = refreshedUser.uid,
-                    email = refreshedUser.email ?: cleanEmail,
-                    displayName = refreshedUser.displayName,
+                    uid = user.uid,
+                    email = user.email ?: cleanEmail,
+                    displayName = user.displayName,
                     fallbackName = fallbackName
                 )
                 onVerifiedSuccess()
@@ -785,105 +855,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val arabicErr = translateFirebaseAuthError(e)
                 emitMessage(arabicErr)
                 onError(arabicErr)
-            } finally {
-                _isAuthLoading.value = false
-            }
-        }
-    }
-
-    /**
-     * Resends the verification email (`user.sendEmailVerification()`) for an unverified account.
-     */
-    fun resendVerificationEmail(
-        email: String,
-        password: String,
-        onResult: (Boolean, String) -> Unit
-    ) {
-        val cleanEmail = email.trim()
-        _isAuthLoading.value = true
-        viewModelScope.launch {
-            try {
-                val auth = FirebaseAuth.getInstance()
-                auth.setLanguageCode("ar")
-                val currentUser = auth.currentUser
-                val targetUser = if (currentUser != null && currentUser.email.equals(cleanEmail, ignoreCase = true)) {
-                    currentUser
-                } else if (cleanEmail.isNotBlank() && password.isNotBlank()) {
-                    auth.signInWithEmailAndPassword(cleanEmail, password).await().user
-                } else {
-                    currentUser
-                }
-
-                if (targetUser != null) {
-                    targetUser.sendEmailVerification().await()
-                    val msg = "تمت إعادة إرسال رابط التأكيد إلى ($cleanEmail) بنجاح. يرجى تفقد صندوق الوارد والرسائل غير المرغوب فيها (Spam/Junk)."
-                    emitMessage("تمت إعادة إرسال رابط التأكيد إلى بريدك الإلكتروني")
-                    onResult(true, msg)
-                } else {
-                    val msg = "يرجى إدخال البريد الإلكتروني وكلمة المرور لإعادة إرسال رابط التفعيل."
-                    emitMessage(msg)
-                    onResult(false, msg)
-                }
-            } catch (e: Exception) {
-                val msg = translateFirebaseAuthError(e)
-                emitMessage(msg)
-                onResult(false, msg)
-            } finally {
-                _isAuthLoading.value = false
-            }
-        }
-    }
-
-    /**
-     * Reloads the FirebaseUser (`user.reload()`) and immediately completes login if `user.isEmailVerified == true`.
-     */
-    fun verifyPendingEmailNow(
-        email: String,
-        password: String,
-        fallbackName: String = "",
-        onVerifiedSuccess: () -> Unit,
-        onStillUnverified: (String) -> Unit
-    ) {
-        val cleanEmail = email.trim()
-        _isAuthLoading.value = true
-        viewModelScope.launch {
-            try {
-                val auth = FirebaseAuth.getInstance()
-                val currentUser = auth.currentUser
-                val userToCheck = if (currentUser != null && (cleanEmail.isBlank() || currentUser.email.equals(cleanEmail, ignoreCase = true))) {
-                    currentUser
-                } else if (cleanEmail.isNotBlank() && password.isNotBlank()) {
-                    auth.signInWithEmailAndPassword(cleanEmail, password).await().user
-                } else {
-                    currentUser
-                }
-
-                if (userToCheck == null) {
-                    val msg = "يرجى إدخال البريد الإلكتروني وكلمة المرور للتحقق من حالة التفعيل."
-                    emitMessage(msg)
-                    onStillUnverified(msg)
-                    return@launch
-                }
-
-                userToCheck.reload().await()
-                val refreshed = auth.currentUser ?: userToCheck
-                if (refreshed.isEmailVerified) {
-                    completeVerifiedVisitorLogin(
-                        uid = refreshed.uid,
-                        email = refreshed.email ?: cleanEmail,
-                        displayName = refreshed.displayName,
-                        fallbackName = fallbackName
-                    )
-                    onVerifiedSuccess()
-                } else {
-                    val msg = "لم يتم تأكيد البريد الإلكتروني بعد. يرجى الضغط على الرابط الموجود في الرسالة المرسلة إلى بريدك (تحقق من Spam/Junk) ثم المحاولة مرة أخرى."
-                    emitMessage("لم يتم تأكيد البريد بعد، يرجى الضغط على رابط التفعيل في بريدك")
-                    onStillUnverified(msg)
-                }
-            } catch (e: Exception) {
-                val msg = translateFirebaseAuthError(e)
-                emitMessage(msg)
-                onStillUnverified(msg)
             } finally {
                 _isAuthLoading.value = false
             }
@@ -909,20 +880,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             cloudName?.trim()?.takeIf { it.isNotBlank() },
             cachedNameByUid?.trim()?.takeIf { it.isNotBlank() },
             cachedNameByEmail?.trim()?.takeIf { it.isNotBlank() }
-        ).firstOrNull() ?: email.substringBefore("@").ifBlank { "عضو موثق" }
+        ).firstOrNull() ?: email.substringBefore("@").ifBlank { "عضو" }
 
-        val verifiedSession = UserSession(
+        val activeSession = UserSession(
             role = UserRole.VISITOR,
             visitorName = resolvedName,
             visitorUid = uid,
             visitorEmail = email,
             isEmailVerified = true
         )
-        _session.value = verifiedSession
+        _session.value = activeSession
         saveVerifiedVisitorSessionToPrefs(uid, resolvedName, email)
         FirestoreSyncManager.saveVerifiedVisitorToCloud(uid, resolvedName, email)
         FirestoreSyncManager.startConversationsSyncForVisitor(viewModelScope, uid, messagingDao)
-        emitMessage("مرحباً بك $resolvedName! تم تأكيد بريدك الإلكتروني وتفعيل ميزة مراسلة الخطابات")
+        SupabaseSyncManager.upsertUser(
+            uid = uid,
+            displayName = resolvedName,
+            role = "member",
+            email = email,
+            isQuickGuest = false
+        )
+        refreshPrivateConversationsFromSupabase()
+        emitMessage("مرحباً بك $resolvedName! تم تفعيل حسابك والدخول بنجاح")
     }
 
     private fun translateFirebaseAuthError(e: Exception): String {
@@ -979,11 +958,45 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _showEmailVerificationRequiredDialog.value = false
     }
 
+    fun unreadCountForUser(
+        conv: ConversationEntity,
+        sess: UserSession,
+        mm: MatchmakerEntity?,
+        myUid: String
+    ): Int {
+        return when {
+            sess.role == UserRole.ADMIN -> 0
+            conv.visitorUid == myUid -> conv.unreadByVisitor
+            conv.matchmakerUsername == myUid -> conv.unreadByMatchmaker
+            sess.role == UserRole.MATCHMAKER && (
+                conv.matchmakerId == (mm?.id ?: sess.matchmakerId) ||
+                    conv.matchmakerUsername == mm?.username
+                ) -> conv.unreadByMatchmaker
+            else -> conv.unreadByVisitor
+        }
+    }
+
+    private fun currentUserIdentifiers(): Set<String> {
+        val sess = _session.value
+        val mm = _currentMatchmaker.value
+        val identity = getCurrentChatIdentity()
+        val ids = mutableSetOf<String>()
+        identity?.uid?.takeIf { it.isNotBlank() }?.let { ids.add(it) }
+        sess.visitorUid.takeIf { it.isNotBlank() }?.let { ids.add(it) }
+        _quickChatUser.value?.uid?.takeIf { it.isNotBlank() }?.let { ids.add(it) }
+        if (sess.role == UserRole.MATCHMAKER) {
+            val mmId = mm?.id ?: sess.matchmakerId ?: -1L
+            if (mmId > 0L) {
+                ids.add(mmId.toString())
+                ids.add("matchmaker_$mmId")
+            }
+            mm?.username?.takeIf { it.isNotBlank() }?.let { ids.add(it) }
+        }
+        return ids
+    }
+
     /**
-     * Checks if the user is allowed to message matchmakers in-app.
-     * - If logged in as a verified visitor: creates/opens `conv_${visitorUid}_${matchmaker.id}` and navigates to chat.
-     * - If logged in as a matchmaker: opens the messages tab.
-     * - If unauthenticated or unverified visitor: shows the Email Verification Required dialog.
+     * Starts or opens a private conversation with a matchmaker for any registered or quick-access user.
      */
     fun startOrOpenConversationWithMatchmaker(
         matchmaker: MatchmakerEntity,
@@ -991,16 +1004,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         onOpenChatScreen: () -> Unit
     ) {
         val currentSess = _session.value
+        val identity = getCurrentChatIdentity()
         when {
-            currentSess.isVerifiedVisitor -> {
-                val convId = "conv_${currentSess.visitorUid}_${matchmaker.id}"
+            currentSess.role == UserRole.MATCHMAKER || currentSess.role == UserRole.ADMIN -> {
+                onOpenChatScreen()
+            }
+            identity != null -> {
+                val convId = if (currentSess.visitorUid.isNotBlank()) {
+                    "conv_${currentSess.visitorUid}_${matchmaker.id}"
+                } else {
+                    SupabaseSyncManager.buildUnifiedConversationId(identity.uid, "matchmaker_${matchmaker.id}")
+                }
                 val newConv = ConversationEntity(
                     id = convId,
-                    visitorUid = currentSess.visitorUid,
-                    visitorName = currentSess.visitorName.ifBlank { currentSess.visitorEmail.substringBefore("@") },
+                    visitorUid = identity.uid,
+                    visitorName = identity.displayName,
                     visitorEmail = currentSess.visitorEmail,
                     matchmakerId = matchmaker.id,
-                    matchmakerUsername = matchmaker.username,
+                    matchmakerUsername = matchmaker.username.ifBlank { "matchmaker_${matchmaker.id}" },
                     matchmakerName = matchmaker.fullName,
                     listingId = listing?.id,
                     listingTitle = listing?.title,
@@ -1009,11 +1030,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 viewModelScope.launch {
                     val ensured = FirestoreSyncManager.ensureConversationInCloudAndLocal(newConv, messagingDao)
+                    SupabaseSyncManager.upsertConversation(ensured)
                     openConversation(ensured.id)
                 }
-                onOpenChatScreen()
-            }
-            currentSess.role == UserRole.MATCHMAKER || currentSess.role == UserRole.ADMIN -> {
                 onOpenChatScreen()
             }
             else -> {
@@ -1022,9 +1041,107 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Starts or opens a real private conversation in Supabase `conversations` & `messages`
+     * with any user from Live Chat using unified ID `${minOf(myId, otherId)}_${maxOf(myId, otherId)}`.
+     */
+    fun startOrOpenPrivateChatWithUser(
+        target: PrivateChatTarget,
+        onOpenChatScreen: () -> Unit
+    ) {
+        val myIdentity = getCurrentChatIdentity()
+        if (myIdentity == null) {
+            _showQuickLoginModal.value = true
+            return
+        }
+        val otherId = target.userId.trim()
+        if (otherId.isBlank() || otherId == myIdentity.uid) {
+            emitMessage("لا يمكنك بدء محادثة خاصة مع نفسك")
+            return
+        }
+
+        val convId = SupabaseSyncManager.buildUnifiedConversationId(myIdentity.uid, otherId)
+        val iAmFirst = myIdentity.uid < otherId
+        val p1Id = if (iAmFirst) myIdentity.uid else otherId
+        val p1Name = if (iAmFirst) myIdentity.displayName else target.displayName
+        val p2Id = if (iAmFirst) otherId else myIdentity.uid
+        val p2Name = if (iAmFirst) target.displayName else myIdentity.displayName
+
+        viewModelScope.launch {
+            val existing = messagingDao.getConversationById(convId)
+            val conversation = existing?.copy(
+                visitorName = p1Name.ifBlank { existing.visitorName },
+                matchmakerName = p2Name.ifBlank { existing.matchmakerName }
+            ) ?: ConversationEntity(
+                id = convId,
+                visitorUid = p1Id,
+                visitorName = p1Name.ifBlank { "عضو" },
+                visitorEmail = if (target.role == "matchmaker") "خطابة معتمدة" else "دردشة خاصة",
+                matchmakerId = 0L,
+                matchmakerUsername = p2Id,
+                matchmakerName = p2Name.ifBlank { "عضو" },
+                lastMessage = "",
+                lastMessageAt = System.currentTimeMillis()
+            )
+            messagingDao.insertConversation(conversation)
+            SupabaseSyncManager.upsertConversation(conversation)
+            openConversation(conversation.id)
+        }
+        onOpenChatScreen()
+    }
+
+    fun refreshPrivateConversationsFromSupabase() {
+        viewModelScope.launch {
+            val ids = currentUserIdentifiers()
+            if (ids.isEmpty()) return@launch
+            val result = SupabaseSyncManager.fetchConversationsForUser(ids)
+            result.onSuccess { remoteList ->
+                if (remoteList.isNotEmpty()) {
+                    // Merge with local state preserving cleared unreads for the currently open chat
+                    val activeId = _activeConversationId.value
+                    val myUid = getCurrentChatIdentity()?.uid.orEmpty()
+                    val merged = remoteList.map { remote ->
+                        if (remote.id == activeId && myUid.isNotBlank()) {
+                            if (remote.visitorUid == myUid) remote.copy(unreadByVisitor = 0)
+                            else remote.copy(unreadByMatchmaker = 0)
+                        } else {
+                            remote
+                        }
+                    }
+                    messagingDao.insertConversations(merged)
+                }
+            }
+        }
+    }
+
+    fun refreshActivePrivateMessagesFromSupabase() {
+        val convId = _activeConversationId.value ?: return
+        val myUid = getCurrentChatIdentity()?.uid.orEmpty()
+        viewModelScope.launch {
+            val result = SupabaseSyncManager.fetchPrivateMessages(convId)
+            result.onSuccess { remoteMsgs ->
+                if (remoteMsgs.isNotEmpty()) {
+                    messagingDao.insertMessages(remoteMsgs)
+                    if (myUid.isNotBlank()) {
+                        val hasUnreadIncoming = remoteMsgs.any { it.senderId != myUid && it.status != "read" }
+                        if (hasUnreadIncoming) {
+                            val conv = messagingDao.getConversationById(convId)
+                            val isP1 = conv?.visitorUid == myUid
+                            messagingDao.markIncomingMessagesAsReadByUid(convId, myUid)
+                            if (isP1) messagingDao.clearUnreadForVisitor(convId)
+                            else messagingDao.clearUnreadForMatchmaker(convId)
+                            SupabaseSyncManager.markConversationReadInSupabase(convId, myUid, isP1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun openConversation(conversationId: String) {
         if (conversationId.isBlank()) return
         _activeConversationId.value = conversationId
+        val myUid = getCurrentChatIdentity()?.uid.orEmpty()
         val readerRole = when (_session.value.role) {
             UserRole.MATCHMAKER -> "matchmaker"
             UserRole.VISITOR -> "visitor"
@@ -1036,14 +1153,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             readerRole = readerRole,
             messagingDao = messagingDao
         )
-        if (readerRole == "visitor" || readerRole == "matchmaker") {
-            viewModelScope.launch {
+        viewModelScope.launch {
+            val conv = messagingDao.getConversationById(conversationId)
+            val isParticipantOne = conv?.visitorUid == myUid
+            if (myUid.isNotBlank()) {
+                if (isParticipantOne) {
+                    messagingDao.clearUnreadForVisitor(conversationId)
+                } else {
+                    messagingDao.clearUnreadForMatchmaker(conversationId)
+                }
+                messagingDao.markIncomingMessagesAsReadByUid(conversationId, myUid)
+                SupabaseSyncManager.markConversationReadInSupabase(conversationId, myUid, isParticipantOne)
+            }
+            if (readerRole == "visitor" || readerRole == "matchmaker") {
                 FirestoreSyncManager.markConversationAsReadInCloudAndLocal(
                     conversationId = conversationId,
                     readerRole = readerRole,
                     messagingDao = messagingDao
                 )
             }
+            refreshActivePrivateMessagesFromSupabase()
         }
     }
 
@@ -1056,49 +1185,399 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val cleanText = text.trim()
         if (cleanText.isBlank()) return
         val convId = _activeConversationId.value ?: return
-        val currentSess = _session.value
-        val mm = _currentMatchmaker.value
+        val identity = getCurrentChatIdentity()
+        if (identity == null) {
+            _showQuickLoginModal.value = true
+            return
+        }
 
         viewModelScope.launch {
             val conv = messagingDao.getConversationById(convId) ?: return@launch
-            val (senderId, senderName, senderRole) = when (currentSess.role) {
-                UserRole.MATCHMAKER -> {
-                    val idStr = mm?.username?.takeIf { it.isNotBlank() }
-                        ?: (currentSess.matchmakerId?.toString() ?: conv.matchmakerId.toString())
-                    val nameStr = mm?.fullName ?: currentSess.matchmakerName ?: conv.matchmakerName
-                    Triple(idStr, nameStr, "matchmaker")
-                }
-                UserRole.VISITOR -> {
-                    if (!currentSess.isVerifiedVisitor) {
-                        _showEmailVerificationRequiredDialog.value = true
-                        return@launch
-                    }
-                    Triple(
-                        currentSess.visitorUid,
-                        currentSess.visitorName.ifBlank { conv.visitorName },
-                        "visitor"
-                    )
-                }
-                UserRole.ADMIN -> {
-                    Triple("admin", "إدارة المنصة", "matchmaker")
-                }
+            val isParticipantOne = conv.visitorUid == identity.uid
+            val receiverId = if (isParticipantOne) {
+                conv.matchmakerUsername.ifBlank { "matchmaker_${conv.matchmakerId}" }
+            } else {
+                conv.visitorUid
+            }
+            val senderRoleForStorage = when (_session.value.role) {
+                UserRole.MATCHMAKER -> "matchmaker"
+                UserRole.ADMIN -> "admin"
+                UserRole.VISITOR -> if (isParticipantOne) "visitor" else "member"
             }
 
+            val now = System.currentTimeMillis()
             val message = ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}",
+                id = "msg_${now}_${UUID.randomUUID().toString().take(6)}",
                 conversationId = conv.id,
-                senderId = senderId,
-                senderName = senderName,
-                senderRole = senderRole,
+                senderId = identity.uid,
+                senderName = identity.displayName,
+                senderRole = senderRoleForStorage,
+                receiverId = receiverId,
                 text = cleanText,
                 status = "sent",
-                createdAt = System.currentTimeMillis()
+                createdAt = now
             )
-            FirestoreSyncManager.sendChatMessageToCloudAndLocal(
-                conversation = conv,
-                message = message,
-                messagingDao = messagingDao
+
+            val updatedConv = conv.copy(
+                lastMessage = cleanText,
+                lastMessageAt = now,
+                unreadByVisitor = if (isParticipantOne) 0 else conv.unreadByVisitor + 1,
+                unreadByMatchmaker = if (isParticipantOne) conv.unreadByMatchmaker + 1 else 0
             )
+
+            // Save locally immediately
+            messagingDao.insertConversation(updatedConv)
+            messagingDao.insertMessage(message)
+
+            // Persist in Supabase `conversations` and `messages`
+            SupabaseSyncManager.upsertConversation(updatedConv, lastSenderId = identity.uid)
+            val supaResult = SupabaseSyncManager.insertPrivateMessage(message)
+            supaResult.onSuccess { confirmed ->
+                messagingDao.insertMessage(confirmed)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "تعذر حفظ الرسالة الخاصة في الخادم")
+            }
+
+            // Mirror to Firestore for matchmaker chats
+            if (conv.matchmakerId > 0L) {
+                FirestoreSyncManager.sendChatMessageToCloudAndLocal(
+                    conversation = conv,
+                    message = message,
+                    messagingDao = messagingDao
+                )
+            }
+        }
+    }
+
+    // =========================================================================
+    // Public Live Chat & Quick Access Operations (Supabase)
+    // =========================================================================
+
+    private fun resolveChatIdentity(
+        sess: UserSession,
+        mm: MatchmakerEntity?,
+        quick: QuickChatUser?
+    ): ActiveChatIdentity? {
+        return when {
+            sess.role == UserRole.ADMIN -> ActiveChatIdentity(
+                uid = "admin_official",
+                displayName = "إدارة المنصة",
+                role = "admin",
+                avatarUrl = "",
+                isQuickGuest = false
+            )
+            sess.role == UserRole.MATCHMAKER -> {
+                val idPart = mm?.id ?: sess.matchmakerId ?: 0L
+                val name = mm?.fullName ?: sess.matchmakerName ?: "خطابة معتمدة"
+                ActiveChatIdentity(
+                    uid = "matchmaker_$idPart",
+                    displayName = name,
+                    role = "matchmaker",
+                    avatarUrl = mm?.avatarUrl.orEmpty(),
+                    country = mm?.country.orEmpty(),
+                    isQuickGuest = false
+                )
+            }
+            sess.visitorUid.isNotBlank() -> ActiveChatIdentity(
+                uid = sess.visitorUid,
+                displayName = sess.visitorName.ifBlank { sess.visitorEmail.substringBefore("@").ifBlank { "عضو" } },
+                role = "member",
+                avatarUrl = "",
+                isQuickGuest = false
+            )
+            quick != null && quick.uid.isNotBlank() && quick.displayName.isNotBlank() -> ActiveChatIdentity(
+                uid = quick.uid,
+                displayName = quick.displayName,
+                role = "member",
+                avatarUrl = "",
+                isQuickGuest = true
+            )
+            else -> null
+        }
+    }
+
+    private fun loadPersistedQuickChatUser(): QuickChatUser? {
+        val uid = (prefs.getString(KEY_QUICK_USER_ID, null)
+            ?: prefs.getString(KEY_QUICK_CHAT_UID_LEGACY, null))
+            ?.trim()
+            .orEmpty()
+        val name = (prefs.getString(KEY_QUICK_USER_NAME, null)
+            ?: prefs.getString(KEY_QUICK_CHAT_NAME_LEGACY, null))
+            ?.trim()
+            .orEmpty()
+        return if (uid.isNotBlank() && name.length >= 2) {
+            QuickChatUser(uid = uid, displayName = name)
+        } else {
+            null
+        }
+    }
+
+    private fun loadBlockedUserIds(): Set<String> {
+        return prefs.getStringSet(KEY_BLOCKED_USER_IDS, emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun getCurrentChatIdentity(): ActiveChatIdentity? {
+        return resolveChatIdentity(_session.value, _currentMatchmaker.value, _quickChatUser.value)
+    }
+
+    fun onLiveChatTabEntered() {
+        // Re-hydrate from SharedPreferences in case saved earlier
+        if (_quickChatUser.value == null) {
+            _quickChatUser.value = loadPersistedQuickChatUser()
+        }
+        val identity = getCurrentChatIdentity()
+        if (identity == null) {
+            _showQuickLoginModal.value = true
+        } else {
+            _showQuickLoginModal.value = false
+            viewModelScope.launch {
+                val remoteBlocked = SupabaseSyncManager.fetchBlockedUserIds(identity.uid).getOrNull()
+                if (!remoteBlocked.isNullOrEmpty()) {
+                    val merged = _blockedUserIds.value + remoteBlocked
+                    _blockedUserIds.value = merged
+                    prefs.edit().putStringSet(KEY_BLOCKED_USER_IDS, merged).apply()
+                }
+            }
+        }
+        refreshLiveChatMessages(silent = _rawLiveChatMessages.value.isNotEmpty())
+    }
+
+    fun openQuickLoginModal() {
+        _showQuickLoginModal.value = true
+    }
+
+    fun dismissQuickLoginModal() {
+        _showQuickLoginModal.value = false
+    }
+
+    fun completeQuickLogin(
+        nickname: String,
+        onError: (String) -> Unit = {},
+        onSuccess: () -> Unit = {}
+    ) {
+        val cleanName = nickname.trim().replace(Regex("\\s+"), " ")
+        if (cleanName.length < 2) {
+            onError("يرجى كتابة اسم مستعار لا يقل عن حرفين")
+            return
+        }
+        if (cleanName.length > 40) {
+            onError("الاسم طويل جداً، يرجى اختصاره إلى 40 حرفاً كحد أقصى")
+            return
+        }
+        if (_isQuickLoginLoading.value) return
+        _isQuickLoginLoading.value = true
+
+        viewModelScope.launch {
+            try {
+                val existingUid = prefs.getString(KEY_QUICK_USER_ID, null)
+                    ?: prefs.getString(KEY_QUICK_CHAT_UID_LEGACY, null)
+                val uid = existingUid?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+                val quickUser = QuickChatUser(uid = uid, displayName = cleanName)
+
+                // Permanently persist quick_user_id & quick_user_name immediately
+                prefs.edit()
+                    .putString(KEY_QUICK_USER_ID, uid)
+                    .putString(KEY_QUICK_USER_NAME, cleanName)
+                    .putString(KEY_QUICK_CHAT_UID_LEGACY, uid)
+                    .putString(KEY_QUICK_CHAT_NAME_LEGACY, cleanName)
+                    .commit()
+                _quickChatUser.value = quickUser
+                _showQuickLoginModal.value = false
+
+                // Register in Supabase `users` table
+                SupabaseSyncManager.upsertUser(
+                    uid = uid,
+                    displayName = cleanName,
+                    role = "member",
+                    isQuickGuest = true
+                )
+                refreshPrivateConversationsFromSupabase()
+
+                emitMessage("أهلاً بك $cleanName! يمكنك الآن المشاركة في الدردشة والمراسلة الخاصة")
+                onSuccess()
+            } catch (_: Exception) {
+                emitMessage("تم حفظ اسمك بنجاح ويمكنك الدردشة الآن")
+                onSuccess()
+            } finally {
+                _isQuickLoginLoading.value = false
+            }
+        }
+    }
+
+    fun refreshLiveChatMessages(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (!silent && _rawLiveChatMessages.value.isEmpty()) {
+                _isLoadingLiveChat.value = true
+            }
+            val result = SupabaseSyncManager.fetchPublicChatMessages(limit = 50)
+            result.onSuccess { remoteList ->
+                _liveChatError.value = null
+                val pending = _rawLiveChatMessages.value.filter { it.isPending }
+                val remoteIds = remoteList.map { it.id }.toSet()
+                val remainingPending = pending.filterNot { it.id in remoteIds }
+                // Never wipe currently displayed messages if server returns empty transiently while we had messages?
+                // Always show remote truth when server returns rows, plus any in-flight optimistic messages.
+                if (remoteList.isNotEmpty() || _rawLiveChatMessages.value.isEmpty()) {
+                    _rawLiveChatMessages.value = (remoteList + remainingPending)
+                        .distinctBy { it.id }
+                        .sortedBy { it.createdAtMillis }
+                }
+            }.onFailure { err ->
+                // NEVER erase displayed messages on refresh failure!
+                if (!silent) {
+                    val errText = err.message ?: "تعذر تحميل رسائل الدردشة المباشرة"
+                    _liveChatError.value = errText
+                    emitMessage(errText)
+                } else if (_rawLiveChatMessages.value.isEmpty()) {
+                    _liveChatError.value = err.message ?: "لا يوجد اتصال بالإنترنت"
+                }
+            }
+            _isLoadingLiveChat.value = false
+        }
+    }
+
+    fun sendLiveChatMessage(
+        text: String,
+        replyTo: PublicChatMessage? = null,
+        onSent: () -> Unit = {}
+    ) {
+        val cleanText = text.trim()
+        if (cleanText.isBlank()) return
+
+        // Strictly prohibit links in Live Chat (letters, numbers, emojis only)
+        if (containsDisallowedLiveChatLink(cleanText)) {
+            emitMessage("ممنوع إرسال الروابط في الدردشة المباشرة؛ يُسمح بالحروف والأرقام والإيموجي فقط")
+            return
+        }
+
+        val identity = getCurrentChatIdentity()
+        if (identity == null) {
+            _showQuickLoginModal.value = true
+            return
+        }
+
+        if (_isSendingLiveChat.value) return
+        _isSendingLiveChat.value = true
+
+        viewModelScope.launch {
+            val tempMessageId = "local_${UUID.randomUUID()}"
+            try {
+                val optimisticMessage = PublicChatMessage(
+                    id = tempMessageId,
+                    senderId = identity.uid,
+                    senderName = identity.displayName,
+                    senderRole = identity.role,
+                    senderAvatar = identity.avatarUrl,
+                    senderGender = identity.gender,
+                    senderCountry = identity.country,
+                    content = cleanText.take(1000),
+                    replyToId = replyTo?.id,
+                    replyToSender = replyTo?.senderName,
+                    replyToText = replyTo?.content?.take(120),
+                    createdAtMillis = System.currentTimeMillis(),
+                    isPending = true
+                )
+
+                // Immediately show optimistic message
+                _rawLiveChatMessages.value = (_rawLiveChatMessages.value + optimisticMessage)
+                    .distinctBy { it.id }
+                    .sortedBy { it.createdAtMillis }
+                onSent()
+
+                val sendResult = SupabaseSyncManager.sendPublicChatMessage(optimisticMessage)
+                sendResult.onSuccess { confirmed ->
+                    _liveChatError.value = null
+                    _rawLiveChatMessages.value = _rawLiveChatMessages.value
+                        .filterNot { it.id == tempMessageId }
+                        .plus(confirmed.copy(isPending = false))
+                        .distinctBy { it.id }
+                        .sortedBy { it.createdAtMillis }
+                }.onFailure { err ->
+                    // Remove failed optimistic message and surface real HTTP error in Snackbar
+                    _rawLiveChatMessages.value = _rawLiveChatMessages.value.filterNot { it.id == tempMessageId }
+                    emitMessage(err.message ?: "تعذر إرسال الرسالة، يرجى التحقق من اتصال الإنترنت")
+                }
+            } catch (e: Exception) {
+                _rawLiveChatMessages.value = _rawLiveChatMessages.value.filterNot { it.id == tempMessageId }
+                emitMessage("تعذر إرسال الرسالة: ${e.localizedMessage ?: "تحقق من الإنترنت"}")
+            } finally {
+                _isSendingLiveChat.value = false
+            }
+        }
+    }
+
+    fun reportLiveChatMessage(message: PublicChatMessage, reason: String) {
+        val identity = getCurrentChatIdentity()
+        val reporterId = identity?.uid ?: "anonymous_visitor"
+        val reporterName = identity?.displayName ?: "زائر"
+
+        viewModelScope.launch {
+            val result = SupabaseSyncManager.submitBlockOrReport(
+                reporterId = reporterId,
+                reporterName = reporterName,
+                targetUserId = message.senderId,
+                targetUserName = message.senderName,
+                messageId = message.id,
+                actionType = "report",
+                reason = reason
+            )
+            result.onSuccess {
+                emitMessage("تم إرسال البلاغ للإدارة بنجاح، شكراً لمساهمتك في الحفاظ على أمان الدردشة")
+            }.onFailure {
+                emitMessage("تعذر إرسال البلاغ حالياً، يرجى المحاولة لاحقاً")
+            }
+        }
+    }
+
+    fun blockLiveChatUser(
+        targetUserId: String,
+        targetUserName: String,
+        messageId: String? = null
+    ) {
+        if (targetUserId.isBlank()) return
+        val identity = getCurrentChatIdentity()
+        if (identity != null && identity.uid == targetUserId) {
+            emitMessage("لا يمكنك حظر نفسك")
+            return
+        }
+
+        // Immediately hide messages locally
+        val updatedBlocked = _blockedUserIds.value + targetUserId
+        _blockedUserIds.value = updatedBlocked
+        prefs.edit().putStringSet(KEY_BLOCKED_USER_IDS, updatedBlocked).apply()
+        emitMessage("تم حظر ($targetUserName) وإخفاء جميع رسائله فوراً")
+
+        val reporterId = identity?.uid ?: "anonymous_visitor"
+        val reporterName = identity?.displayName ?: "زائر"
+        viewModelScope.launch {
+            SupabaseSyncManager.submitBlockOrReport(
+                reporterId = reporterId,
+                reporterName = reporterName,
+                targetUserId = targetUserId,
+                targetUserName = targetUserName,
+                messageId = messageId,
+                actionType = "block",
+                reason = "حظر مستخدم من الدردشة المباشرة"
+            )
+        }
+    }
+
+    fun uploadImageToSupabase(
+        uri: Uri,
+        folder: String = "general",
+        onResult: (Result<String>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val bytes = SupabaseSyncManager.compressImageUriToJpegBytes(getApplication(), uri)
+            if (bytes == null) {
+                val err = IllegalArgumentException("تعذر معالجة الصورة المختارة")
+                emitMessage(err.message ?: "تعذر معالجة الصورة")
+                onResult(Result.failure(err))
+                return@launch
+            }
+            val result = SupabaseSyncManager.uploadImageToSupabaseStorage(bytes, folder)
+            result.onFailure { emitMessage(it.message ?: "تعذر رفع الصورة") }
+            onResult(result)
         }
     }
 

@@ -14,8 +14,26 @@ interface MessagingDao {
     @Query("SELECT * FROM conversations WHERE visitorUid = :visitorUid ORDER BY lastMessageAt DESC")
     fun getConversationsForVisitor(visitorUid: String): Flow<List<ConversationEntity>>
 
-    @Query("SELECT * FROM conversations WHERE matchmakerId = :matchmakerId OR (matchmakerUsername != '' AND matchmakerUsername = :matchmakerUsername) ORDER BY lastMessageAt DESC")
-    fun getConversationsForMatchmaker(matchmakerId: Long, matchmakerUsername: String): Flow<List<ConversationEntity>>
+    @Query(
+        "SELECT * FROM conversations " +
+            "WHERE visitorUid = :uid OR matchmakerUsername = :uid OR id LIKE '%' || :uid || '%' " +
+            "ORDER BY lastMessageAt DESC"
+    )
+    fun getConversationsForParticipant(uid: String): Flow<List<ConversationEntity>>
+
+    @Query(
+        "SELECT * FROM conversations " +
+            "WHERE matchmakerId = :matchmakerId " +
+            "OR (matchmakerUsername != '' AND matchmakerUsername = :matchmakerUsername) " +
+            "OR visitorUid = :participantUid " +
+            "OR id LIKE '%' || :participantUid || '%' " +
+            "ORDER BY lastMessageAt DESC"
+    )
+    fun getConversationsForMatchmaker(
+        matchmakerId: Long,
+        matchmakerUsername: String,
+        participantUid: String = ""
+    ): Flow<List<ConversationEntity>>
 
     @Query("SELECT * FROM conversations ORDER BY lastMessageAt DESC")
     fun getAllConversations(): Flow<List<ConversationEntity>>
@@ -49,4 +67,7 @@ interface MessagingDao {
 
     @Query("UPDATE chat_messages SET status = 'read' WHERE conversationId = :conversationId AND senderRole != :readerRole AND status != 'read'")
     suspend fun markIncomingMessagesAsRead(conversationId: String, readerRole: String)
+
+    @Query("UPDATE chat_messages SET status = 'read' WHERE conversationId = :conversationId AND senderId != :readerUid AND status != 'read'")
+    suspend fun markIncomingMessagesAsReadByUid(conversationId: String, readerUid: String)
 }

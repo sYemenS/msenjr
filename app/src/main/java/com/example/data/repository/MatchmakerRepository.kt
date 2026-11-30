@@ -14,6 +14,7 @@ import com.example.data.model.MatchmakerEntity
 import com.example.data.model.MatchmakerReviewEntity
 import com.example.data.model.hasDuplicateIn
 import com.example.data.remote.FirestoreSyncManager
+import com.example.data.remote.SupabaseSyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -178,6 +179,9 @@ class MatchmakerRepository(
             try {
                 FirestoreSyncManager.saveMatchmakerToCloud(insertedEntity)
             } catch (_: Exception) {}
+            try {
+                SupabaseSyncManager.upsertMatchmaker(insertedEntity)
+            } catch (_: Exception) {}
             Result.success(newId)
         } catch (e: Exception) {
             Result.failure(e)
@@ -214,6 +218,9 @@ class MatchmakerRepository(
             try {
                 FirestoreSyncManager.saveMatchmakerToCloud(cleanedEntity, previousUsername)
             } catch (_: Exception) {}
+            try {
+                SupabaseSyncManager.upsertMatchmaker(cleanedEntity)
+            } catch (_: Exception) {}
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
@@ -242,12 +249,18 @@ class MatchmakerRepository(
         try {
             FirestoreSyncManager.deleteMatchmakerFromCloud(matchmakerId, mm?.username ?: "")
         } catch (_: Exception) {}
+        try {
+            SupabaseSyncManager.deleteMatchmaker(matchmakerId)
+        } catch (_: Exception) {}
     }
 
     suspend fun updateMatchmakerProfile(matchmaker: MatchmakerEntity) = withContext(Dispatchers.IO) {
         matchmakerDao.updateMatchmaker(matchmaker)
         try {
             FirestoreSyncManager.saveMatchmakerToCloud(matchmaker)
+        } catch (_: Exception) {}
+        try {
+            SupabaseSyncManager.upsertMatchmaker(matchmaker)
         } catch (_: Exception) {}
     }
 
@@ -269,8 +282,12 @@ class MatchmakerRepository(
             notes = listing.notes.trim().replace(Regex("\\s+"), " ")
         )
         val newId = marriageListingDao.insertListing(cleanedListing)
+        val savedListing = cleanedListing.copy(id = newId)
         try {
-            FirestoreSyncManager.saveListingToCloud(cleanedListing.copy(id = newId))
+            FirestoreSyncManager.saveListingToCloud(savedListing)
+        } catch (_: Exception) {}
+        try {
+            SupabaseSyncManager.upsertPost(savedListing)
         } catch (_: Exception) {}
         Result.success(newId)
     }
@@ -295,6 +312,9 @@ class MatchmakerRepository(
         try {
             FirestoreSyncManager.saveListingToCloud(cleanedListing)
         } catch (_: Exception) {}
+        try {
+            SupabaseSyncManager.upsertPost(cleanedListing)
+        } catch (_: Exception) {}
         Result.success(Unit)
     }
 
@@ -302,6 +322,9 @@ class MatchmakerRepository(
         marriageListingDao.deleteById(listingId)
         try {
             FirestoreSyncManager.deleteListingFromCloud(listingId)
+        } catch (_: Exception) {}
+        try {
+            SupabaseSyncManager.deletePost(listingId)
         } catch (_: Exception) {}
     }
 

@@ -861,15 +861,10 @@ fun VisitorLoginSection(
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
-
-    // Verification Dialog & Banner state
-    var verificationBannerMessage by remember { mutableStateOf<String?>(null) }
     var errorBannerMessage by remember { mutableStateOf<String?>(null) }
-    var showVerificationDialog by remember { mutableStateOf(false) }
-    var verificationDialogStatusText by remember { mutableStateOf("") }
 
     if (session.isVerifiedVisitor) {
-        // Signed-in & Email-Verified Visitor Profile Card
+        // Signed-in Active Visitor Profile Card
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = CardSurface),
@@ -918,7 +913,7 @@ fun VisitorLoginSection(
                             border = BorderStroke(1.dp, PastelVerifyBorder)
                         ) {
                             Text(
-                                text = "✅ حساب زائر موثق البريد الإلكتروني",
+                                text = "✅ حساب عضو مفعّل ونشط",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = PastelVerifyText,
@@ -937,7 +932,7 @@ fun VisitorLoginSection(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "💬 حسابك مفعل وموثق بالكامل! يمكنك الآن مراسلة أي خطابة معتمدة مباشرة من داخل التطبيق وحفظ سجل محادثاتك بأمان.",
+                        text = "💬 حسابك مفعّل بالكامل! يمكنك الآن مراسلة الخطابات المعتمدات والأعضاء مباشرة من داخل التطبيق والمشاركة في الدردشة المباشرة وحفظ سجل محادثاتك بأمان.",
                         fontSize = 12.5.sp,
                         color = PastelPrimaryText,
                         lineHeight = 19.sp,
@@ -969,7 +964,7 @@ fun VisitorLoginSection(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (unreadCount > 0) "مراسلاتي مع الخطابات ($unreadCount جديدة)" else "فتح مراسلاتي مع الخطابات",
+                        text = if (unreadCount > 0) "مراسلاتي الخاصة ($unreadCount جديدة)" else "فتح مراسلاتي الخاصة",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -1050,7 +1045,7 @@ fun VisitorLoginSection(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Email,
+                        imageVector = Icons.Default.Person,
                         contentDescription = null,
                         tint = ModernPurple
                     )
@@ -1063,7 +1058,7 @@ fun VisitorLoginSection(
                         color = TextPrimary
                     )
                     Text(
-                        text = "سجّل ببريدك الإلكتروني وأكده لتفعيل مراسلة الخطابات",
+                        text = "سجّل حسابك وابدأ المراسلة والدردشة المباشرة فوراً",
                         fontSize = 11.5.sp,
                         color = TextMuted
                     )
@@ -1125,57 +1120,6 @@ fun VisitorLoginSection(
             }
 
             Spacer(modifier = Modifier.height(14.dp))
-
-            // Verification Link Sent Banner
-            verificationBannerMessage?.let { msg ->
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = PastelVerifyBg,
-                    border = BorderStroke(1.2.dp, PastelVerifyBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("verification_sent_banner")
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "📧 تأكيد البريد الإلكتروني مطلوب",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = PastelVerifyText
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = msg,
-                            fontSize = 12.sp,
-                            color = PastelVerifyText,
-                            lineHeight = 18.sp
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = {
-                                verificationDialogStatusText = msg
-                                showVerificationDialog = true
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = CardSurface,
-                                contentColor = PastelVerifyText
-                            ),
-                            border = BorderStroke(1.dp, PastelVerifyBorder),
-                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "فتح نافذة التحقق أو إعادة إرسال الرابط",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = PastelVerifyText
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-            }
 
             // Error Banner
             errorBannerMessage?.let { err ->
@@ -1271,7 +1215,7 @@ fun VisitorLoginSection(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Primary Submit Button (Sign Up & Send Verification OR Sign In & Verify)
+            // Primary Submit Button (Instant Registration & Sign-In without email verification)
             Button(
                 onClick = {
                     errorBannerMessage = null
@@ -1280,11 +1224,8 @@ fun VisitorLoginSection(
                             name = visitorName,
                             email = email,
                             password = password,
-                            onVerificationSent = { msg ->
-                                verificationBannerMessage = msg
-                                verificationDialogStatusText = msg
-                                isRegisterMode = false
-                                showVerificationDialog = true
+                            onVerificationSent = {
+                                onLoginSuccess()
                             },
                             onError = { err ->
                                 errorBannerMessage = err
@@ -1296,13 +1237,7 @@ fun VisitorLoginSection(
                             password = password,
                             fallbackName = visitorName,
                             onVerifiedSuccess = {
-                                showVerificationDialog = false
                                 onLoginSuccess()
-                            },
-                            onUnverifiedBlocked = { unverifiedMsg ->
-                                verificationBannerMessage = unverifiedMsg
-                                verificationDialogStatusText = unverifiedMsg
-                                showVerificationDialog = true
                             },
                             onError = { err ->
                                 errorBannerMessage = err
@@ -1331,7 +1266,7 @@ fun VisitorLoginSection(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "جاري التحقق...",
+                        text = if (isRegisterMode) "جاري إنشاء الحساب..." else "جاري تسجيل الدخول...",
                         fontSize = 14.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -1339,9 +1274,9 @@ fun VisitorLoginSection(
                 } else {
                     Text(
                         text = if (isRegisterMode) {
-                            "إنشاء الحساب وإرسال رابط التفعيل للبريد"
+                            "إنشاء الحساب والدخول فوراً"
                         } else {
-                            "تسجيل الدخول بالحساب المؤكد"
+                            "تسجيل الدخول"
                         },
                         fontSize = 14.5.sp,
                         fontWeight = FontWeight.Bold,
@@ -1352,7 +1287,7 @@ fun VisitorLoginSection(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Mandatory Verification Benefits Info Box
+            // Account Benefits Info Box (No email verification required)
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = PastelPrimaryBg.copy(alpha = 0.55f),
@@ -1361,14 +1296,14 @@ fun VisitorLoginSection(
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        text = "✨ مميزات تأكيد حسابك بالبريد الإلكتروني:",
+                        text = "✨ مميزات حسابك في التطبيق:",
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = PastelPrimaryText
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "• مراسلة الخطابات المعتمدات مباشرة داخل التطبيق في نفس اللحظة\n• حفظ سجل محادثاتك وطلباتك بشكل دائم حتى بعد إغلاق أو تحديث التطبيق\n• خصوصية وسرية تامة وضمان جدية المتقدمين للزواج",
+                        text = "• تفعيل فوري لحسابك بمجرد التسجيل دون انتظار\n• مراسلة الخطابات المعتمدات والأعضاء مباشرة داخل التطبيق\n• حفظ سجل محادثاتك وطلباتك بشكل دائم حتى بعد إغلاق التطبيق",
                         fontSize = 12.sp,
                         color = TextPrimary,
                         lineHeight = 19.sp
@@ -1378,7 +1313,7 @@ fun VisitorLoginSection(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Browse-only guest option (note: cannot use in-app direct chat until email is verified)
+            // Browse-only guest option
             Button(
                 onClick = {
                     viewModel.loginAsVisitor(visitorName)
@@ -1397,166 +1332,13 @@ fun VisitorLoginSection(
                     .testTag("visitor_guest_browse_btn")
             ) {
                 Text(
-                    text = "تصفح العروض كزائر فقط (بدون ميزة المراسلة المباشرة)",
+                    text = "تصفح العروض كزائر فقط",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = PastelSecondaryText
                 )
             }
         }
-    }
-
-    // Interactive Email Verification Modal Dialog (Resend + Instant Reload Check)
-    if (showVerificationDialog) {
-        AlertDialog(
-            onDismissRequest = { showVerificationDialog = false },
-            containerColor = CardSurface,
-            shape = RoundedCornerShape(22.dp),
-            icon = {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(PastelVerifyBg)
-                        .border(1.5.dp, PastelVerifyBorder, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Email,
-                        contentDescription = null,
-                        tint = PastelVerifyText,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-            },
-            title = {
-                Text(
-                    text = "تأكيد البريد الإلكتروني",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = AppBackground,
-                        border = BorderStroke(1.dp, CardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = verificationDialogStatusText.ifBlank {
-                                "تم إرسال رابط التفعيل إلى بريدك الإلكتروني. يرجى فتح بريدك (وتفقد الرسائل غير المرغوب فيها Spam/Junk) والضغط على رابط التأكيد ثم العودة لتسجيل الدخول."
-                            },
-                            fontSize = 13.sp,
-                            color = TextPrimary,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 20.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(14.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Button 1: ✅ لقد أكدت بريدي، تحقق الآن (calls user.reload())
-                    Button(
-                        onClick = {
-                            viewModel.verifyPendingEmailNow(
-                                email = email,
-                                password = password,
-                                fallbackName = visitorName,
-                                onVerifiedSuccess = {
-                                    showVerificationDialog = false
-                                    onLoginSuccess()
-                                },
-                                onStillUnverified = { msg ->
-                                    verificationDialogStatusText = msg
-                                }
-                            )
-                        },
-                        enabled = !isAuthLoading,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ModernPurple,
-                            contentColor = Color.White
-                        ),
-                        border = BorderStroke(1.5.dp, ModernPurpleDark),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("verify_email_now_btn")
-                    ) {
-                        Text(
-                            text = "✅ لقد أكدت بريدي، تحقق الآن",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Button 2: 🔄 إعادة إرسال رابط التأكيد (calls user.sendEmailVerification())
-                    Button(
-                        onClick = {
-                            viewModel.resendVerificationEmail(
-                                email = email,
-                                password = password
-                            ) { _, msg ->
-                                verificationDialogStatusText = msg
-                                verificationBannerMessage = msg
-                            }
-                        },
-                        enabled = !isAuthLoading,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PastelPrimaryBg,
-                            contentColor = PastelPrimaryText
-                        ),
-                        border = BorderStroke(1.2.dp, ModernPurple),
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                            .testTag("resend_verification_email_btn")
-                    ) {
-                        Text(
-                            text = "🔄 إعادة إرسال رابط التأكيد",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = PastelPrimaryText
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = { showVerificationDialog = false },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PastelSecondaryBg,
-                        contentColor = PastelSecondaryText
-                    ),
-                    border = BorderStroke(1.dp, PastelSecondaryBorder),
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "إغلاق",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = PastelSecondaryText
-                    )
-                }
-            }
-        )
     }
 }
 
