@@ -1,0 +1,1335 @@
+package com.example.ui.components
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxSize
+import java.io.ByteArrayOutputStream
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Payment
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Work
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.data.model.ListingWithMatchmaker
+import com.example.data.model.MatchmakerEntity
+import com.example.data.model.formatShortCountryName
+import com.example.ui.theme.BrideCardBorder
+import com.example.ui.theme.CardBorder
+import com.example.ui.theme.CardSurface
+import com.example.ui.theme.GroomCardBorder
+import com.example.ui.theme.InputBackground
+import com.example.ui.theme.InputBorder
+import com.example.ui.theme.ModernPurple
+import com.example.ui.theme.ModernPurpleDark
+import com.example.ui.theme.PastelDeleteBg
+import com.example.ui.theme.PastelDeleteBorder
+import com.example.ui.theme.PastelDeleteText
+import com.example.ui.theme.PastelEditBg
+import com.example.ui.theme.PastelEditBorder
+import com.example.ui.theme.PastelEditText
+import com.example.ui.theme.PastelPrimaryBg
+import com.example.ui.theme.PastelPrimaryBorder
+import com.example.ui.theme.PastelPrimaryText
+import com.example.ui.theme.PastelSecondaryBg
+import com.example.ui.theme.PastelSecondaryBorder
+import com.example.ui.theme.PastelSecondaryText
+import com.example.ui.theme.PastelVerifyBg
+import com.example.ui.theme.PastelVerifyBorder
+import com.example.ui.theme.PastelVerifyText
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+
+@Composable
+fun modernInputColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = TextPrimary,
+    unfocusedTextColor = TextPrimary,
+    focusedContainerColor = CardSurface,
+    unfocusedContainerColor = InputBackground,
+    focusedBorderColor = ModernPurple,
+    unfocusedBorderColor = InputBorder,
+    focusedLabelColor = ModernPurple,
+    unfocusedLabelColor = TextSecondary,
+    cursorColor = ModernPurple
+)
+
+@Composable
+fun ModernFilterPill(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: (@Composable () -> Unit)? = null
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50.dp),
+        color = if (selected) ModernPurple else CardSurface,
+        contentColor = if (selected) Color.White else PastelSecondaryText,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.2.dp,
+            color = if (selected) ModernPurpleDark else InputBorder
+        ),
+        shadowElevation = if (selected) 2.dp else 1.dp,
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            if (leadingIcon != null) {
+                leadingIcon()
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+            Text(
+                text = text,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (selected) Color.White else PastelSecondaryText
+            )
+        }
+    }
+}
+
+@Composable
+fun ModernSelectableCityChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50.dp),
+        color = if (selected) PastelPrimaryBg else CardSurface,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.2.dp,
+            color = if (selected) ModernPurple else InputBorder
+        ),
+        shadowElevation = if (selected) 1.dp else 0.dp,
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = ModernPurple,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Text(
+                text = text,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (selected) PastelPrimaryText else PastelSecondaryText
+            )
+        }
+    }
+}
+
+@Composable
+fun ModernStatusDotBadge(
+    text: String,
+    bgColor: Color = PastelVerifyBg,
+    textColor: Color = PastelVerifyText,
+    dotColor: Color = PastelVerifyText,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(50.dp),
+        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.45f)),
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Text(
+                text = text,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = textColor
+            )
+        }
+    }
+}
+
+@Composable
+fun VerifiedBadge(modifier: Modifier = Modifier) {
+    ModernStatusDotBadge(
+        text = "موثقة",
+        bgColor = PastelVerifyBg,
+        textColor = PastelVerifyText,
+        dotColor = PastelVerifyText,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun MatchmakerAvatar(
+    fullName: String,
+    avatarUrl: String,
+    size: Dp = 58.dp,
+    fontSize: TextUnit = 18.sp,
+    borderWidth: Dp = 1.5.dp,
+    initialsCount: Int = 2,
+    modifier: Modifier = Modifier
+) {
+    val cleanAvatar = avatarUrl.trim()
+    val decodedBitmap = remember(cleanAvatar) {
+        if (cleanAvatar.startsWith("data:image") || (cleanAvatar.length > 100 && !cleanAvatar.startsWith("http"))) {
+            try {
+                val base64Part = cleanAvatar.substringAfter("base64,", cleanAvatar)
+                val bytes = Base64.decode(base64Part, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(PastelPrimaryBg)
+            .border(borderWidth, PastelPrimaryBorder, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            decodedBitmap != null -> {
+                Image(
+                    bitmap = decodedBitmap,
+                    contentDescription = fullName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                )
+            }
+            cleanAvatar.startsWith("http://") || cleanAvatar.startsWith("https://") || cleanAvatar.startsWith("content://") || cleanAvatar.startsWith("file://") -> {
+                Text(
+                    text = fullName.take(initialsCount).ifBlank { "خ" },
+                    color = PastelPrimaryText,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.Bold
+                )
+                AsyncImage(
+                    model = cleanAvatar,
+                    contentDescription = fullName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                )
+            }
+            else -> {
+                Text(
+                    text = fullName.take(initialsCount).ifBlank { "خ" },
+                    color = PastelPrimaryText,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+fun encodeImageUriToBase64(context: Context, uri: Uri): String? {
+    return try {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+        val original = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val minDim = minOf(original.width, original.height)
+        val startX = (original.width - minDim) / 2
+        val startY = (original.height - minDim) / 2
+        val cropped = Bitmap.createBitmap(original, startX, startY, minDim, minDim)
+        val targetSize = 240
+        val scaled = if (minDim > targetSize) {
+            Bitmap.createScaledBitmap(cropped, targetSize, targetSize, true)
+        } else {
+            cropped
+        }
+        val output = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 78, output)
+        val base64Str = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+        "data:image/jpeg;base64,$base64Str"
+    } catch (_: Exception) {
+        null
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ListingCard(
+    item: ListingWithMatchmaker,
+    onDetailsClick: () -> Unit,
+    onMatchmakerClick: (Long) -> Unit,
+    isBookmarked: Boolean = false,
+    onToggleBookmark: () -> Unit = {},
+    onShare: () -> Unit = {},
+    onInAppChatClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val listing = item.listing
+    val matchmaker = item.matchmaker
+    val isBride = listing.isBrideListing
+
+    val cardBorderColor = if (isBride) BrideCardBorder else GroomCardBorder
+    val accentColor = if (isBride) Color(0xFFDB2777) else ModernPurple
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = CardSurface
+        ),
+        border = BorderStroke(1.5.dp, cardBorderColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.5.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable { onDetailsClick() }
+            .testTag("listing_card_${listing.id}")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Subtle Top Accent Strip for Immediate Visual Clarity
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .background(accentColor)
+            )
+
+            Column(modifier = Modifier.padding(18.dp)) {
+                // Top Row: Avatar + Framed Badge Underneath on Side, and Title + Hierarchy on Opposite Side
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Circular Avatar with clear border and badge underneath
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .background(if (isBride) Color(0xFFFDF2F8) else PastelPrimaryBg)
+                                .border(
+                                    width = 1.5.dp,
+                                    color = if (isBride) Color(0xFFF472B6) else PastelPrimaryBorder,
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isBride) "👰‍♀️" else "🤵‍♂️",
+                                fontSize = 25.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            color = if (isBride) Color(0xFFFCE7F3) else PastelPrimaryBg,
+                            shape = RoundedCornerShape(50.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isBride) Color(0xFFF472B6) else PastelPrimaryBorder
+                            )
+                        ) {
+                            Text(
+                                text = if (isBride) "عروسة" else "عريس",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isBride) Color(0xFFBE185D) else PastelPrimaryText,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    // Title, Inline Metadata, and Status Pill
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ModernStatusDotBadge(
+                                    text = listing.maritalStatus,
+                                    bgColor = PastelVerifyBg,
+                                    textColor = PastelVerifyText,
+                                    dotColor = PastelVerifyText
+                                )
+
+                                Surface(
+                                    shape = RoundedCornerShape(50.dp),
+                                    color = InputBackground,
+                                    border = BorderStroke(1.dp, CardBorder)
+                                ) {
+                                    Text(
+                                        text = "طلب #${listing.id}",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextSecondary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Surface(
+                                    onClick = onToggleBookmark,
+                                    shape = CircleShape,
+                                    color = if (isBookmarked) PastelDeleteBg else InputBackground,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isBookmarked) PastelDeleteBorder else InputBorder
+                                    ),
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("bookmark_btn_${listing.id}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isBookmarked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                            contentDescription = "المفضلة",
+                                            tint = if (isBookmarked) PastelDeleteText else TextSecondary,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = onShare,
+                                    shape = CircleShape,
+                                    color = PastelPrimaryBg,
+                                    border = BorderStroke(1.dp, PastelPrimaryBorder),
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("share_btn_${listing.id}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = "مشاركة",
+                                            tint = ModernPurple,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Title headline
+                        Text(
+                            text = listing.title,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        // Location, Age, Nationality
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "${listing.city}، ${formatShortCountryName(listing.country)} • ${listing.age} سنة • ${listing.nationality}",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextSecondary
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (listing.job.isNotBlank()) {
+                                AttributePill(listing.job, Icons.Default.Work)
+                            }
+                            if (listing.education.isNotBlank()) {
+                                AttributePill(listing.education, Icons.Default.School)
+                            }
+                            if (listing.tribeFamily.isNotBlank() && listing.tribeFamily != "غير محدد") {
+                                AttributePill(listing.tribeFamily)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Framed Specifications Sought Box for high readability
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = InputBackground,
+                    border = BorderStroke(1.dp, CardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text(
+                            text = "🎯 المواصفات المطلوبة في الشريك:",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ModernPurpleDark
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = listing.specificationsSought,
+                            fontSize = 13.sp,
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 19.sp
+                        )
+                    }
+                }
+
+                // Publishing Matchmaker framed row
+                if (matchmaker != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = PastelPrimaryBg.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, PastelPrimaryBorder.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onMatchmakerClick(matchmaker.id) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MatchmakerAvatar(
+                                    fullName = matchmaker.fullName,
+                                    avatarUrl = matchmaker.avatarUrl,
+                                    size = 30.dp,
+                                    fontSize = 12.sp,
+                                    borderWidth = 1.dp,
+                                    initialsCount = 1
+                                )
+                                Column {
+                                    Text(
+                                        text = "بإشراف الخطّابة: ${matchmaker.fullName}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "${matchmaker.city} • تقييم ${matchmaker.rating} ★",
+                                        fontSize = 11.sp,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(50.dp),
+                                color = CardSurface,
+                                border = BorderStroke(1.dp, PastelPrimaryBorder)
+                            ) {
+                                Text(
+                                    text = "ملف الخطابة ‹",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PastelPrimaryText,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Clear, High-Contrast Bordered Action Buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Button 1: كامل التفاصيل (Clear Purple Tint + Crisp Purple Border + Icon)
+                    Button(
+                        onClick = onDetailsClick,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PastelPrimaryBg,
+                            contentColor = PastelPrimaryText
+                        ),
+                        border = BorderStroke(1.5.dp, ModernPurple),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Visibility,
+                            contentDescription = null,
+                            tint = PastelPrimaryText,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "كامل التفاصيل",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PastelPrimaryText
+                        )
+                    }
+
+                    // Button 2: تواصل واتساب (Rich Emerald Green + Crisp Border + White Text)
+                    if (matchmaker != null && matchmaker.whatsapp.isNotBlank()) {
+                        val currentAppName = com.example.data.model.LocalAppName.current
+                        Button(
+                            onClick = {
+                                openWhatsApp(
+                                    context = context,
+                                    phone = matchmaker.whatsapp,
+                                    text = "السلام عليكم ورحمة الله، أتواصل معكم بخصوص عرض الزواج: '${listing.title}' المنشور في منصة $currentAppName."
+                                )
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF059669),
+                                contentColor = Color.White
+                            ),
+                            border = BorderStroke(1.5.dp, Color(0xFF047857)),
+                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Chat,
+                                contentDescription = "واتساب",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "تواصل واتساب",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                // Button 3: 💬 مراسلة الخطابة داخل التطبيق
+                if (matchmaker != null && onInAppChatClick != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = onInAppChatClick,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ModernPurple,
+                            contentColor = Color.White
+                        ),
+                        border = BorderStroke(1.5.dp, ModernPurpleDark),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("in_app_chat_listing_btn_${listing.id}")
+                    ) {
+                        Text(
+                            text = "💬 مراسلة الخطابة داخل التطبيق",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AttributePill(text: String, icon: ImageVector? = null) {
+    Surface(
+        shape = RoundedCornerShape(50.dp),
+        color = PastelSecondaryBg,
+        border = BorderStroke(1.dp, InputBorder)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = ModernPurple,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+            Text(
+                text = text,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = PastelSecondaryText
+            )
+        }
+    }
+}
+
+@Composable
+fun MatchmakerCard(
+    matchmaker: MatchmakerEntity,
+    onProfileClick: () -> Unit,
+    onPayFeeClick: () -> Unit = {},
+    isPayingFee: Boolean = false,
+    onInAppChatClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = CardSurface
+        ),
+        border = BorderStroke(1.5.dp, CardBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.5.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable { onProfileClick() }
+            .testTag("matchmaker_card_${matchmaker.id}")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Subtle Top Accent Bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .background(ModernPurple)
+            )
+
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Circular Avatar with clear border and badge below
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        MatchmakerAvatar(
+                            fullName = matchmaker.fullName,
+                            avatarUrl = matchmaker.avatarUrl,
+                            size = 58.dp,
+                            fontSize = 18.sp
+                        )
+
+                        if (matchmaker.isVerified) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            VerifiedBadge()
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = matchmaker.fullName,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            if (matchmaker.isVerified) {
+                                Icon(
+                                    imageVector = Icons.Default.Verified,
+                                    contentDescription = "معتمدة",
+                                    tint = ModernPurple,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = null,
+                                tint = ModernPurple,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "${matchmaker.city} - ${matchmaker.country}",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextSecondary
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(50.dp),
+                                color = PastelEditBg,
+                                border = BorderStroke(1.dp, PastelEditBorder)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = null,
+                                        tint = PastelEditText,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = " ${matchmaker.rating}",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PastelEditText
+                                    )
+                                }
+                            }
+
+                            ModernStatusDotBadge(
+                                text = "${matchmaker.totalSuccessMatches} توفيق ناجح",
+                                bgColor = PastelVerifyBg,
+                                textColor = PastelVerifyText,
+                                dotColor = PastelVerifyText
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Bio preview inside subtle framed surface
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = InputBackground,
+                    border = BorderStroke(1.dp, CardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = matchmaker.bio,
+                            fontSize = 13.sp,
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 19.sp
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "شرط السعي: ${matchmaker.consultationFee}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ModernPurpleDark
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Clear, Bordered Action Buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Button 1: عرض الملف وطلب خاص
+                    Button(
+                        onClick = onProfileClick,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PastelPrimaryBg,
+                            contentColor = PastelPrimaryText
+                        ),
+                        border = BorderStroke(1.5.dp, ModernPurple),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp),
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .height(42.dp)
+                    ) {
+                        Text(
+                            text = "عرض الملف وطلب خاص",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PastelPrimaryText
+                        )
+                    }
+
+                    // Button 2: واتساب
+                    if (matchmaker.whatsapp.isNotBlank()) {
+                        val currentAppName = com.example.data.model.LocalAppName.current
+                        Button(
+                            onClick = {
+                                openWhatsApp(
+                                    context = context,
+                                    phone = matchmaker.whatsapp,
+                                    text = "السلام عليكم ورحمة الله، أرغب بالتواصل معكم عبر منصة $currentAppName."
+                                )
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF059669),
+                                contentColor = Color.White
+                            ),
+                            border = BorderStroke(1.5.dp, Color(0xFF047857)),
+                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp),
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .height(42.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Chat,
+                                contentDescription = "واتساب",
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "واتساب",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    if (matchmaker.phone.isNotBlank()) {
+                        Surface(
+                            onClick = { dialPhone(context, matchmaker.phone) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = PastelSecondaryBg,
+                            border = BorderStroke(1.2.dp, PastelSecondaryBorder),
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Call,
+                                    contentDescription = "اتصال",
+                                    tint = PastelSecondaryText,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Pay Matchmaker Fee Button (Google Play Billing - khataba_fee)
+                Button(
+                    onClick = onPayFeeClick,
+                    enabled = !isPayingFee,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PastelVerifyBg,
+                        contentColor = PastelVerifyText,
+                        disabledContainerColor = PastelVerifyBg.copy(alpha = 0.6f),
+                        disabledContentColor = PastelVerifyText.copy(alpha = 0.6f)
+                    ),
+                    border = BorderStroke(1.5.dp, PastelVerifyBorder),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .testTag("pay_matchmaker_fee_card_btn_${matchmaker.id}")
+                ) {
+                    if (isPayingFee) {
+                        CircularProgressIndicator(
+                            color = PastelVerifyText,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "جاري فتح نظام الدفع...",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PastelVerifyText
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Payment,
+                            contentDescription = "دفع أتعاب الخطابة",
+                            tint = PastelVerifyText,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "دفع أتعاب الخطابة",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PastelVerifyText
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun KhatabaFeePaymentConfirmedDialog(
+    matchmakerName: String,
+    matchmakerWhatsapp: String,
+    orderId: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val resolvedOrderId = orderId.ifBlank { "GPA.KHATABA-FEE" }
+    val resolvedName = matchmakerName.ifBlank { "الخطابة المعتمدة" }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardSurface,
+        shape = RoundedCornerShape(20.dp),
+        icon = {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(PastelVerifyBg)
+                    .border(1.5.dp, PastelVerifyBorder, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = "تم دفع أتعاب الخطابة",
+                    tint = PastelVerifyText,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        },
+        title = {
+            Text(
+                text = "تأكيد دفع أتعاب الخطابة",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "تم دفع أتعاب الخطابة بنجاح! اضغط بالأسفل لإرسال إيصال الدفع للخطابة عبر واتساب.",
+                    fontSize = 13.5.sp,
+                    color = PastelSecondaryText,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Medium
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Official Receipt Box with Matchmaker Name & Google Play Order ID
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = InputBackground,
+                    border = BorderStroke(1.2.dp, CardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("confirmed_fee_order_id_box")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "اسم الخطابة: $resolvedName",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "رقم عملية الدفع الرسمي من قوقل (Order ID):",
+                            fontSize = 11.5.sp,
+                            color = TextSecondary,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = resolvedOrderId,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ModernPurpleDark,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Note under the receipt for the matchmaker regarding Administration Support WhatsApp (+966556164209)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = PastelEditBg,
+                    border = BorderStroke(1.dp, PastelEditBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fee_admin_support_note_box")
+                ) {
+                    Text(
+                        text = "ملاحظة للخطابة: تستطيع الخطابة توجيه رسالة الإيصال هذه إلى واتساب دعم الإدارة (+966556164209) لصرف المبلغ لها بعد التحقق من رقم العملية.",
+                        fontSize = 11.5.sp,
+                        color = PastelEditText,
+                        lineHeight = 18.sp,
+                        textAlign = TextAlign.Center,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Button(
+                    onClick = {
+                        val targetPhone = matchmakerWhatsapp.ifBlank { "+966556164209" }
+                        val receiptMessage = "السلام عليكم، قمت بدفع أتعاب الخطابة عبر التطبيق للخطابة ($resolvedName)، وهذا رقم إيصال الدفع الرسمي من متجر قوقل لتسليمه للإدارة واستلام مستحقاتك: ($resolvedOrderId)"
+                        openWhatsApp(
+                            context = context,
+                            phone = targetPhone,
+                            text = receiptMessage
+                        )
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF059669),
+                        contentColor = Color.White
+                    ),
+                    border = BorderStroke(1.5.dp, Color(0xFF047857)),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("send_fee_receipt_whatsapp_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Chat,
+                        contentDescription = "إرسال الإيصال للخطابة عبر واتساب",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "إرسال الإيصال للخطابة عبر واتساب",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PastelSecondaryBg,
+                    contentColor = PastelSecondaryText
+                ),
+                border = BorderStroke(1.2.dp, PastelSecondaryBorder),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("close_fee_payment_dialog_btn")
+            ) {
+                Text(
+                    text = "إغلاق",
+                    color = PastelSecondaryText,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    )
+}
+
+fun openWhatsApp(context: Context, phone: String, text: String) {
+    try {
+        val cleanPhone = phone
+            .trim()
+            .replace("+", "")
+            .replace(" ", "")
+            .replace("-", "")
+            .let { if (it.startsWith("00")) it.removePrefix("00") else it }
+        val encodedText = Uri.encode(text)
+        val uri = Uri.parse("https://wa.me/$cleanPhone?text=$encodedText")
+        val intent = Intent(Intent.ACTION_VIEW, uri)
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        Toast.makeText(context, "تعذر فتح تطبيق واتساب: ${e.message}", Toast.LENGTH_SHORT).show()
+    }
+}
+
+fun dialPhone(context: Context, phone: String) {
+    try {
+        val intent = Intent(Intent.ACTION_DIAL).apply {
+            data = Uri.parse("tel:$phone")
+        }
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        Toast.makeText(context, "تعذر بدء الاتصال: ${e.message}", Toast.LENGTH_SHORT).show()
+    }
+}
+
+fun shareListing(context: Context, item: ListingWithMatchmaker) {
+    try {
+        val currentAppName = com.example.data.remote.FirestoreSyncManager.appName.value
+        val l = item.listing
+        val mm = item.matchmaker
+        val text = buildString {
+            appendLine("✨ عرض زواج - منصة $currentAppName ✨")
+            appendLine("━━━━━━━━━━━━━━━━━━━")
+            appendLine("📋 ${l.title}")
+            appendLine("👤 الفئة: ${l.badgeDisplayText} | العمر: ${l.age} سنة")
+            appendLine("📍 ${l.city} - ${l.country}")
+            appendLine("💍 الحالة الاجتماعية: ${l.maritalStatus}")
+            appendLine("💼 المهنة: ${l.job} | المؤهل: ${l.education}")
+            if (l.tribeFamily.isNotBlank() && l.tribeFamily != "غير محدد") {
+                appendLine("🏛 النسب: ${l.tribeFamily}")
+            }
+            appendLine()
+            appendLine("🎯 المواصفات المطلوبة:")
+            appendLine(l.specificationsSought)
+            appendLine()
+            if (mm != null) {
+                appendLine("🧕 بإشراف الخطّابة المعتمدة: ${mm.fullName} (${mm.city})")
+                if (mm.whatsapp.isNotBlank()) {
+                    appendLine("💬 واتساب للتواصل: ${mm.whatsapp}")
+                }
+            }
+            appendLine("━━━━━━━━━━━━━━━━━━━")
+            appendLine("تطبيق $currentAppName - توفيق شرعي بالحلال والأمانة")
+        }
+
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, l.title)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(sendIntent, "مشاركة عرض الزواج عبر:"))
+    } catch (e: Exception) {
+        Toast.makeText(context, "تعذر مشاركة العرض", Toast.LENGTH_SHORT).show()
+    }
+}

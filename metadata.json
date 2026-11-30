@@ -1,0 +1,6 @@
+{
+  "name": "خطابه مسيار",
+  "description": "خطابة مسيار - منصة التوفيق بين الراغبين في زواج المسيار والزواج الشرعي في السعودية والإمارات والخليج بسرية وموثوقية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

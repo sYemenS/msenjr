@@ -1,0 +1,1206 @@
+package com.example.data.remote
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import com.example.data.local.DirectInquiryDao
+import com.example.data.local.MarriageListingDao
+import com.example.data.local.MatchmakerDao
+import com.example.data.local.MessagingDao
+import com.example.data.model.ChatMessageEntity
+import com.example.data.model.ConversationEntity
+import com.example.data.model.DEFAULT_DYNAMIC_APP_NAME
+import com.example.data.model.LauncherAliasOption
+import com.example.data.model.LauncherIconAliasManager
+import com.example.data.model.MarriageListingEntity
+import com.example.data.model.MatchmakerEntity
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.google.firebase.firestore.DocumentChange
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.PersistentCacheSettings
+import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+
+enum class CloudStatus {
+    INITIALIZING,
+    CONNECTED_LIVE,
+    SYNCING,
+    OFFLINE_LOCAL,
+    PERMISSION_DENIED
+}
+
+/**
+ * Handles real-time bi-directional synchronization between local Room database
+ * and Firebase Cloud Firestore over the internet.
+ * Guarantees that admin deletions are permanent and reflected in the cloud immediately.
+ */
+object FirestoreSyncManager {
+
+    private const val TAG = "FirestoreSyncManager"
+    const val COLLECTION_MATCHMAKERS = "matchmakers"
+    const val COLLECTION_LISTINGS = "marriage_listings"
+    const val COLLECTION_TOMBSTONES = "tombstones"
+    const val COLLECTION_APP_CONFIG = "app_config"
+    const val DOC_GENERAL_SETTINGS = "general_settings"
+    const val COLLECTION_USERS = "users"
+    const val COLLECTION_CONVERSATIONS = "conversations"
+    const val COLLECTION_MESSAGES = "messages"
+
+    private const val KEY_DYNAMIC_APP_NAME = "dynamic_app_name"
+    private const val KEY_ACTIVE_LAUNCHER_ALIAS = "active_launcher_alias"
+
+    private var appContext: Context? = null
+    private var prefs: SharedPreferences? = null
+
+    private var matchmakerListener: ListenerRegistration? = null
+    private var listingListener: ListenerRegistration? = null
+    private var configListener: ListenerRegistration? = null
+    private var conversationsPrimaryListener: ListenerRegistration? = null
+    private var conversationsSecondaryListener: ListenerRegistration? = null
+    private var activeMessagesTopListener: ListenerRegistration? = null
+    private var activeMessagesSubListener: ListenerRegistration? = null
+
+    private val _cloudStatus = MutableStateFlow(CloudStatus.INITIALIZING)
+    val cloudStatus: StateFlow<CloudStatus> = _cloudStatus.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow("جاري الاتصال بالسحابة...")
+    val statusMessage: StateFlow<String> = _statusMessage.asStateFlow()
+
+    private val _appName = MutableStateFlow(DEFAULT_DYNAMIC_APP_NAME)
+    val appName: StateFlow<String> = _appName.asStateFlow()
+
+    private val _activeLauncherAlias = MutableStateFlow(LauncherAliasOption.KHATABA_MISYAR)
+    val activeLauncherAlias: StateFlow<LauncherAliasOption> = _activeLauncherAlias.asStateFlow()
+
+    private val deletedMatchmakerIds = mutableSetOf<Long>()
+    private val deletedListingIds = mutableSetOf<Long>()
+    private val deletedUsernames = mutableSetOf<String>()
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+        prefs = context.getSharedPreferences("firestore_sync_prefs", Context.MODE_PRIVATE)
+
+        // Load persisted dynamic app name and launcher alias
+        val savedName = prefs?.getString(KEY_DYNAMIC_APP_NAME, null)
+        if (!savedName.isNullOrBlank()) {
+            _appName.value = savedName
+        }
+        val savedAliasKey = prefs?.getString(KEY_ACTIVE_LAUNCHER_ALIAS, null)
+        if (!savedAliasKey.isNullOrBlank()) {
+            _activeLauncherAlias.value = LauncherAliasOption.fromKeyOrLabel(savedAliasKey)
+        }
+
+        // Load persisted deleted IDs so deleted records never resurrect
+        prefs?.getStringSet("deleted_mm_ids", null)?.forEach { idStr ->
+            idStr.toLongOrNull()?.let { deletedMatchmakerIds.add(it) }
+        }
+        prefs?.getStringSet("deleted_listing_ids", null)?.forEach { idStr ->
+            idStr.toLongOrNull()?.let { deletedListingIds.add(it) }
+        }
+        prefs?.getStringSet("deleted_usernames", null)?.let {
+            deletedUsernames.addAll(it)
+        }
+
+        try {
+            val explicitOptions = FirebaseOptions.Builder()
+                .setApplicationId("1:784251961438:android:6b7575cfca57e2c50474cf")
+                .setApiKey("AIzaSyDlBw3iJ_VbaAfFP8aTiq7-PoMrwuk5SNw")
+                .setProjectId("aistudioarabmatchmakerzwjapp")
+                .setStorageBucket("aistudioarabmatchmakerzwjapp.firebasestorage.app")
+                .setGcmSenderId("784251961438")
+                .build()
+
+            val apps = FirebaseApp.getApps(context)
+            if (apps.isEmpty()) {
+                val options = try {
+                    FirebaseOptions.fromResource(context)
+                } catch (_: Exception) {
+                    null
+                }
+
+                if (options != null) {
+                    FirebaseApp.initializeApp(context, options)
+                    Log.d(TAG, "Firebase initialized from resources")
+                } else {
+                    FirebaseApp.initializeApp(context, explicitOptions)
+                    Log.d(TAG, "Firebase initialized with active explicit options")
+                }
+            }
+
+            // Configure Firestore settings
+            try {
+                val db = FirebaseFirestore.getInstance()
+                val settings = FirebaseFirestoreSettings.Builder()
+                    .setLocalCacheSettings(PersistentCacheSettings.newBuilder().build())
+                    .build()
+                db.firestoreSettings = settings
+            } catch (e: Exception) {
+                Log.d(TAG, "Settings already set or failed: ${e.message}")
+            }
+
+            _cloudStatus.value = CloudStatus.CONNECTED_LIVE
+            _statusMessage.value = "متصل بسحابة فايربيس (مباشر)"
+        } catch (e: Exception) {
+            Log.e(TAG, "Error initializing Firebase", e)
+            _cloudStatus.value = CloudStatus.OFFLINE_LOCAL
+            _statusMessage.value = "العمل في الوضع المحلي (أوفلاين)"
+        }
+    }
+
+    private fun getFirestore(): FirebaseFirestore? {
+        return try {
+            FirebaseApp.getInstance()
+            FirebaseFirestore.getInstance()
+        } catch (e: Exception) {
+            Log.d(TAG, "Firestore not available: ${e.message}")
+            null
+        }
+    }
+
+    val isFirebaseAvailable: Boolean
+        get() = getFirestore() != null
+
+    private fun recordMatchmakerDeleted(id: Long, username: String) {
+        deletedMatchmakerIds.add(id)
+        if (username.isNotBlank()) deletedUsernames.add(username)
+        prefs?.edit()?.apply {
+            putStringSet("deleted_mm_ids", deletedMatchmakerIds.map { it.toString() }.toSet())
+            putStringSet("deleted_usernames", deletedUsernames)
+            apply()
+        }
+    }
+
+    private fun recordListingDeleted(id: Long) {
+        deletedListingIds.add(id)
+        prefs?.edit()?.apply {
+            putStringSet("deleted_listing_ids", deletedListingIds.map { it.toString() }.toSet())
+            apply()
+        }
+    }
+
+    /**
+     * Starts real-time listeners on both matchmakers and listings.
+     * Any change made across devices is immediately updated in Room.
+     * Deletions take absolute precedence.
+     */
+    fun startRealtimeSync(
+        scope: CoroutineScope,
+        matchmakerDao: MatchmakerDao,
+        listingDao: MarriageListingDao
+    ) {
+        val db = getFirestore() ?: return
+
+        // 1. Real-time Matchmakers Listener
+        matchmakerListener?.remove()
+        matchmakerListener = db.collection(COLLECTION_MATCHMAKERS)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.e(TAG, "Matchmakers listen error: ${error.message}", error)
+                    if (error.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true) {
+                        _cloudStatus.value = CloudStatus.PERMISSION_DENIED
+                        _statusMessage.value = "تحذير: قواعد أمان Firestore تمنع الوصول. يرجى تفعيل allow read, write في Firebase Console"
+                    }
+                    return@addSnapshotListener
+                }
+
+                if (snapshot != null) {
+                    _cloudStatus.value = CloudStatus.CONNECTED_LIVE
+                    _statusMessage.value = "متصل بالسحابة - مزامنة حية نشطة"
+
+                    scope.launch(Dispatchers.IO) {
+                        for (dc in snapshot.documentChanges) {
+                            try {
+                                val doc = dc.document
+                                val docIdLong = doc.id.toLongOrNull()
+                                val id = doc.getLong("id") ?: docIdLong ?: (doc.id.hashCode().toLong() and 0x7FFFFFFF)
+                                val username = doc.getString("username") ?: doc.id
+
+                                // If this matchmaker was deleted by admin, do not allow resurrection
+                                if (deletedMatchmakerIds.contains(id) || deletedUsernames.contains(username)) {
+                                    // Make sure it is cleaned from cloud too
+                                    doc.reference.delete()
+                                    matchmakerDao.deleteById(id)
+                                    continue
+                                }
+
+                                when (dc.type) {
+                                    DocumentChange.Type.ADDED,
+                                    DocumentChange.Type.MODIFIED -> {
+                                        val mm = MatchmakerEntity(
+                                            id = id,
+                                            username = username,
+                                            password = doc.getString("password") ?: "123456",
+                                            fullName = doc.getString("fullName") ?: "",
+                                            country = doc.getString("country") ?: "",
+                                            city = doc.getString("city") ?: "",
+                                            phone = doc.getString("phone") ?: "",
+                                            whatsapp = doc.getString("whatsapp") ?: "",
+                                            bio = doc.getString("bio") ?: "",
+                                            isVerified = doc.getBoolean("isVerified") ?: true,
+                                            consultationFee = doc.getString("consultationFee") ?: "سعي ميسر عند التوفيق",
+                                            rating = doc.getDouble("rating") ?: 4.9,
+                                            totalSuccessMatches = doc.getLong("totalSuccessMatches")?.toInt() ?: 10,
+                                            avatarUrl = doc.getString("avatarUrl") ?: "",
+                                            createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+                                        )
+                                        matchmakerDao.insertMatchmaker(mm)
+                                    }
+                                    DocumentChange.Type.REMOVED -> {
+                                        matchmakerDao.deleteById(id)
+                                        val existing = matchmakerDao.getMatchmakerByUsername(username)
+                                        if (existing != null) {
+                                            matchmakerDao.deleteById(existing.id)
+                                        }
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Error processing matchmaker change", e)
+                            }
+                        }
+                    }
+                }
+            }
+
+        // 2. Real-time Listings Listener
+        listingListener?.remove()
+        listingListener = db.collection(COLLECTION_LISTINGS)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.e(TAG, "Listings listen error: ${error.message}", error)
+                    return@addSnapshotListener
+                }
+
+                if (snapshot != null) {
+                    scope.launch(Dispatchers.IO) {
+                        for (dc in snapshot.documentChanges) {
+                            try {
+                                val doc = dc.document
+                                val docIdLong = doc.id.toLongOrNull()
+                                val id = doc.getLong("id") ?: docIdLong ?: (doc.id.hashCode().toLong() and 0x7FFFFFFF)
+
+                                // If this listing was deleted by admin, do not allow resurrection
+                                if (deletedListingIds.contains(id)) {
+                                    doc.reference.delete()
+                                    listingDao.deleteById(id)
+                                    continue
+                                }
+
+                                when (dc.type) {
+                                    DocumentChange.Type.ADDED,
+                                    DocumentChange.Type.MODIFIED -> {
+                                        val listing = MarriageListingEntity(
+                                            id = id,
+                                            matchmakerId = doc.getLong("matchmakerId") ?: 1L,
+                                            title = doc.getString("title") ?: "",
+                                            gender = doc.getString("gender") ?: "طلب عروس",
+                                            age = doc.getLong("age")?.toInt() ?: 25,
+                                            country = doc.getString("country") ?: "",
+                                            city = doc.getString("city") ?: "",
+                                            nationality = doc.getString("nationality") ?: "",
+                                            tribeFamily = doc.getString("tribeFamily") ?: "غير محدد",
+                                            maritalStatus = doc.getString("maritalStatus") ?: "أعزب",
+                                            education = doc.getString("education") ?: "جامعي",
+                                            job = doc.getString("job") ?: "",
+                                            height = doc.getLong("height")?.toInt() ?: 170,
+                                            weight = doc.getLong("weight")?.toInt() ?: 70,
+                                            religiousStatus = doc.getString("religiousStatus") ?: "ملتزم ومحافظ",
+                                            housingStatus = doc.getString("housingStatus") ?: "سكن مستقل جاهز",
+                                            mahrConditions = doc.getString("mahrConditions") ?: "مهر ميسر",
+                                            specificationsSought = doc.getString("specificationsSought") ?: "",
+                                            notes = doc.getString("notes") ?: "",
+                                            isActive = doc.getBoolean("isActive") ?: true,
+                                            createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+                                        )
+                                        listingDao.insertListing(listing)
+                                    }
+                                    DocumentChange.Type.REMOVED -> {
+                                        listingDao.deleteById(id)
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Error processing listing change", e)
+                            }
+                        }
+                    }
+                }
+            }
+
+        // 3. Real-time App Branding & Launcher Alias Config Listener
+        configListener?.remove()
+        configListener = db.collection(COLLECTION_APP_CONFIG)
+            .document(DOC_GENERAL_SETTINGS)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.w(TAG, "App config listen error: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot != null && snapshot.exists()) {
+                    val cloudAppName = snapshot.getString("appName")?.trim()
+                    if (!cloudAppName.isNullOrBlank()) {
+                        _appName.value = cloudAppName
+                        prefs?.edit()?.putString(KEY_DYNAMIC_APP_NAME, cloudAppName)?.apply()
+                    }
+                    val cloudAliasKey = snapshot.getString("launcherAlias")?.trim()
+                    if (!cloudAliasKey.isNullOrBlank()) {
+                        val option = LauncherAliasOption.fromKeyOrLabel(cloudAliasKey)
+                        val previousOption = _activeLauncherAlias.value
+                        _activeLauncherAlias.value = option
+                        prefs?.edit()?.putString(KEY_ACTIVE_LAUNCHER_ALIAS, option.key)?.apply()
+                        if (previousOption != option) {
+                            appContext?.let { ctx ->
+                                LauncherIconAliasManager.applyLauncherAlias(ctx, option)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    /**
+     * Updates the dynamic in-app name locally and broadcasts it immediately to Firebase Firestore
+     * so all users see the new app name in real-time.
+     */
+    suspend fun updateAppNameInCloudAndLocal(newAppName: String) = withContext(Dispatchers.IO) {
+        val cleaned = newAppName.trim().ifBlank { DEFAULT_DYNAMIC_APP_NAME }
+        _appName.value = cleaned
+        prefs?.edit()?.putString(KEY_DYNAMIC_APP_NAME, cleaned)?.apply()
+
+        val db = getFirestore() ?: return@withContext
+        try {
+            val data = hashMapOf(
+                "appName" to cleaned,
+                "updatedAt" to System.currentTimeMillis()
+            )
+            db.collection(COLLECTION_APP_CONFIG)
+                .document(DOC_GENERAL_SETTINGS)
+                .set(data, SetOptions.merge())
+                .await()
+            Log.d(TAG, "Dynamic app name '$cleaned' saved to Firestore")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save dynamic app name to Firestore: ${e.message}", e)
+        }
+    }
+
+    /**
+     * Switches the active launcher <activity-alias> via PackageManager and syncs the selection
+     * to Firebase Firestore.
+     */
+    suspend fun updateLauncherAliasInCloudAndLocal(
+        context: Context,
+        option: LauncherAliasOption
+    ): Boolean = withContext(Dispatchers.IO) {
+        _activeLauncherAlias.value = option
+        prefs?.edit()?.putString(KEY_ACTIVE_LAUNCHER_ALIAS, option.key)?.apply()
+        val applied = LauncherIconAliasManager.applyLauncherAlias(context, option)
+
+        val db = getFirestore()
+        if (db != null) {
+            try {
+                val data = hashMapOf(
+                    "launcherAlias" to option.key,
+                    "launcherLabel" to option.labelArabic,
+                    "updatedAt" to System.currentTimeMillis()
+                )
+                db.collection(COLLECTION_APP_CONFIG)
+                    .document(DOC_GENERAL_SETTINGS)
+                    .set(data, SetOptions.merge())
+                    .await()
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to sync launcher alias to Firestore: ${e.message}", e)
+            }
+        }
+        applied
+    }
+
+    /**
+     * Initial sync: Pulls existing documents from cloud if not deleted.
+     */
+    suspend fun syncFromCloud(
+        matchmakerDao: MatchmakerDao,
+        listingDao: MarriageListingDao
+    ) = withContext(Dispatchers.IO) {
+        val db = getFirestore() ?: return@withContext
+        try {
+            _cloudStatus.value = CloudStatus.SYNCING
+            _statusMessage.value = "جاري المزامنة مع سحابة فايربيس..."
+
+            // 0. Sync Dynamic App Name & Launcher Alias Config
+            try {
+                val configDoc = db.collection(COLLECTION_APP_CONFIG)
+                    .document(DOC_GENERAL_SETTINGS)
+                    .get()
+                    .await()
+                if (configDoc.exists()) {
+                    val cloudAppName = configDoc.getString("appName")?.trim()
+                    if (!cloudAppName.isNullOrBlank()) {
+                        _appName.value = cloudAppName
+                        prefs?.edit()?.putString(KEY_DYNAMIC_APP_NAME, cloudAppName)?.apply()
+                    }
+                    val cloudAliasKey = configDoc.getString("launcherAlias")?.trim()
+                    if (!cloudAliasKey.isNullOrBlank()) {
+                        val option = LauncherAliasOption.fromKeyOrLabel(cloudAliasKey)
+                        _activeLauncherAlias.value = option
+                        prefs?.edit()?.putString(KEY_ACTIVE_LAUNCHER_ALIAS, option.key)?.apply()
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not fetch app_config from Firestore: ${e.message}")
+            }
+
+            // 1. Sync matchmakers
+            val mmSnapshot = db.collection(COLLECTION_MATCHMAKERS).get().await()
+            val cloudMatchmakers = mutableListOf<MatchmakerEntity>()
+            for (doc in mmSnapshot.documents) {
+                try {
+                    val docIdLong = doc.id.toLongOrNull()
+                    val id = doc.getLong("id") ?: docIdLong ?: (doc.id.hashCode().toLong() and 0x7FFFFFFF)
+                    val username = doc.getString("username") ?: doc.id
+
+                    if (deletedMatchmakerIds.contains(id) || deletedUsernames.contains(username)) {
+                        doc.reference.delete()
+                        continue
+                    }
+
+                    val mm = MatchmakerEntity(
+                        id = id,
+                        username = username,
+                        password = doc.getString("password") ?: "123456",
+                        fullName = doc.getString("fullName") ?: "",
+                        country = doc.getString("country") ?: "",
+                        city = doc.getString("city") ?: "",
+                        phone = doc.getString("phone") ?: "",
+                        whatsapp = doc.getString("whatsapp") ?: "",
+                        bio = doc.getString("bio") ?: "",
+                        isVerified = doc.getBoolean("isVerified") ?: true,
+                        consultationFee = doc.getString("consultationFee") ?: "سعي ميسر عند التوفيق",
+                        rating = doc.getDouble("rating") ?: 4.9,
+                        totalSuccessMatches = doc.getLong("totalSuccessMatches")?.toInt() ?: 10,
+                        avatarUrl = doc.getString("avatarUrl") ?: "",
+                        createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+                    )
+                    cloudMatchmakers.add(mm)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error parsing matchmaker doc: ${doc.id}", e)
+                }
+            }
+            if (cloudMatchmakers.isNotEmpty()) {
+                matchmakerDao.insertAll(cloudMatchmakers)
+            }
+
+            // 2. Sync marriage listings
+            val listSnapshot = db.collection(COLLECTION_LISTINGS).get().await()
+            val cloudListings = mutableListOf<MarriageListingEntity>()
+            for (doc in listSnapshot.documents) {
+                try {
+                    val docIdLong = doc.id.toLongOrNull()
+                    val id = doc.getLong("id") ?: docIdLong ?: (doc.id.hashCode().toLong() and 0x7FFFFFFF)
+
+                    if (deletedListingIds.contains(id)) {
+                        doc.reference.delete()
+                        continue
+                    }
+
+                    val listing = MarriageListingEntity(
+                        id = id,
+                        matchmakerId = doc.getLong("matchmakerId") ?: 1L,
+                        title = doc.getString("title") ?: "",
+                        gender = doc.getString("gender") ?: "طلب عروس",
+                        age = doc.getLong("age")?.toInt() ?: 25,
+                        country = doc.getString("country") ?: "",
+                        city = doc.getString("city") ?: "",
+                        nationality = doc.getString("nationality") ?: "",
+                        tribeFamily = doc.getString("tribeFamily") ?: "غير محدد",
+                        maritalStatus = doc.getString("maritalStatus") ?: "أعزب",
+                        education = doc.getString("education") ?: "جامعي",
+                        job = doc.getString("job") ?: "",
+                        height = doc.getLong("height")?.toInt() ?: 170,
+                        weight = doc.getLong("weight")?.toInt() ?: 70,
+                        religiousStatus = doc.getString("religiousStatus") ?: "ملتزم ومحافظ",
+                        housingStatus = doc.getString("housingStatus") ?: "سكن مستقل جاهز",
+                        mahrConditions = doc.getString("mahrConditions") ?: "مهر ميسر",
+                        specificationsSought = doc.getString("specificationsSought") ?: "",
+                        notes = doc.getString("notes") ?: "",
+                        isActive = doc.getBoolean("isActive") ?: true,
+                        createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+                    )
+                    cloudListings.add(listing)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error parsing listing doc: ${doc.id}", e)
+                }
+            }
+            if (cloudListings.isNotEmpty()) {
+                listingDao.insertAll(cloudListings)
+            }
+
+            _cloudStatus.value = CloudStatus.CONNECTED_LIVE
+            _statusMessage.value = "تمت المزامنة بنجاح مع سحابة فايربيس"
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to sync data from Firestore", e)
+            if (e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true) {
+                _cloudStatus.value = CloudStatus.PERMISSION_DENIED
+                _statusMessage.value = "تنبيه: قواعد أمان Firestore تمنع المزامنة. يرجى تفعيل allow read, write في Firebase Console"
+            } else {
+                _cloudStatus.value = CloudStatus.OFFLINE_LOCAL
+                _statusMessage.value = "تعذر الاتصال بالسحابة: ${e.message}"
+            }
+        }
+    }
+
+    /**
+     * Pushes a new or updated Matchmaker to Cloud Firestore.
+     */
+    suspend fun saveMatchmakerToCloud(
+        matchmaker: MatchmakerEntity,
+        previousUsername: String? = null
+    ) = withContext(Dispatchers.IO) {
+        val db = getFirestore() ?: return@withContext
+        try {
+            if (!previousUsername.isNullOrBlank() && previousUsername != matchmaker.username) {
+                try {
+                    db.collection(COLLECTION_MATCHMAKERS).document(previousUsername).delete().await()
+                } catch (_: Exception) {}
+            }
+            val map = hashMapOf(
+                "id" to matchmaker.id,
+                "username" to matchmaker.username,
+                "password" to matchmaker.password,
+                "fullName" to matchmaker.fullName,
+                "country" to matchmaker.country,
+                "city" to matchmaker.city,
+                "phone" to matchmaker.phone,
+                "whatsapp" to matchmaker.whatsapp,
+                "bio" to matchmaker.bio,
+                "isVerified" to matchmaker.isVerified,
+                "consultationFee" to matchmaker.consultationFee,
+                "rating" to matchmaker.rating,
+                "totalSuccessMatches" to matchmaker.totalSuccessMatches,
+                "avatarUrl" to matchmaker.avatarUrl,
+                "createdAt" to matchmaker.createdAt
+            )
+            // Save under username as doc id
+            db.collection(COLLECTION_MATCHMAKERS)
+                .document(matchmaker.username)
+                .set(map, SetOptions.merge())
+                .await()
+            Log.d(TAG, "Matchmaker ${matchmaker.username} uploaded to Firestore")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to upload matchmaker to Firestore", e)
+        }
+    }
+
+    /**
+     * Deletes a Matchmaker from Cloud Firestore permanently.
+     * Also deletes all listings belonging to this matchmaker.
+     */
+    suspend fun deleteMatchmakerFromCloud(matchmakerId: Long, username: String) = withContext(Dispatchers.IO) {
+        recordMatchmakerDeleted(matchmakerId, username)
+        val db = getFirestore() ?: return@withContext
+        try {
+            if (username.isNotBlank()) {
+                db.collection(COLLECTION_MATCHMAKERS).document(username).delete().await()
+            }
+            db.collection(COLLECTION_MATCHMAKERS).document(matchmakerId.toString()).delete().await()
+
+            // Delete by query where id == matchmakerId
+            val query = db.collection(COLLECTION_MATCHMAKERS).whereEqualTo("id", matchmakerId).get().await()
+            for (doc in query.documents) {
+                doc.reference.delete().await()
+            }
+
+            // Also delete by query where username == username
+            if (username.isNotBlank()) {
+                val userQuery = db.collection(COLLECTION_MATCHMAKERS).whereEqualTo("username", username).get().await()
+                for (doc in userQuery.documents) {
+                    doc.reference.delete().await()
+                }
+            }
+
+            // Also delete all listings belonging to this matchmaker from Firestore
+            val listingQuery = db.collection(COLLECTION_LISTINGS).whereEqualTo("matchmakerId", matchmakerId).get().await()
+            for (doc in listingQuery.documents) {
+                doc.reference.delete().await()
+            }
+
+            Log.d(TAG, "Matchmaker $matchmakerId / $username deleted from Firestore")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to delete matchmaker from Firestore", e)
+        }
+    }
+
+    /**
+     * Pushes a new or updated Marriage Listing to Cloud Firestore.
+     */
+    suspend fun saveListingToCloud(listing: MarriageListingEntity) = withContext(Dispatchers.IO) {
+        val db = getFirestore() ?: return@withContext
+        try {
+            val map = hashMapOf(
+                "id" to listing.id,
+                "matchmakerId" to listing.matchmakerId,
+                "title" to listing.title,
+                "gender" to listing.gender,
+                "age" to listing.age,
+                "country" to listing.country,
+                "city" to listing.city,
+                "nationality" to listing.nationality,
+                "tribeFamily" to listing.tribeFamily,
+                "maritalStatus" to listing.maritalStatus,
+                "education" to listing.education,
+                "job" to listing.job,
+                "height" to listing.height,
+                "weight" to listing.weight,
+                "religiousStatus" to listing.religiousStatus,
+                "housingStatus" to listing.housingStatus,
+                "mahrConditions" to listing.mahrConditions,
+                "specificationsSought" to listing.specificationsSought,
+                "notes" to listing.notes,
+                "isActive" to listing.isActive,
+                "createdAt" to listing.createdAt
+            )
+            db.collection(COLLECTION_LISTINGS)
+                .document(listing.id.toString())
+                .set(map, SetOptions.merge())
+                .await()
+            Log.d(TAG, "Listing ${listing.id} uploaded to Firestore")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to upload listing to Firestore", e)
+        }
+    }
+
+    /**
+     * Deletes a Marriage Listing from Cloud Firestore permanently.
+     */
+    suspend fun deleteListingFromCloud(listingId: Long) = withContext(Dispatchers.IO) {
+        recordListingDeleted(listingId)
+        val db = getFirestore() ?: return@withContext
+        try {
+            db.collection(COLLECTION_LISTINGS).document(listingId.toString()).delete().await()
+            val query = db.collection(COLLECTION_LISTINGS).whereEqualTo("id", listingId).get().await()
+            for (doc in query.documents) {
+                doc.reference.delete().await()
+            }
+            Log.d(TAG, "Listing $listingId deleted from Firestore")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to delete listing from Firestore", e)
+        }
+    }
+
+    /**
+     * Clears all registrations and listings from both Room and Firestore permanently.
+     * This ensures the admin can reset the entire database to a clean slate.
+     */
+    suspend fun clearAllCloudData(
+        matchmakerDao: MatchmakerDao,
+        listingDao: MarriageListingDao,
+        directInquiryDao: DirectInquiryDao
+    ) = withContext(Dispatchers.IO) {
+        // Clear Room
+        matchmakerDao.deleteAllMatchmakers()
+        listingDao.deleteAllListings()
+        directInquiryDao.deleteAllInquiries()
+
+        // Clear Firestore
+        val db = getFirestore()
+        if (db != null) {
+            try {
+                val mmSnapshot = db.collection(COLLECTION_MATCHMAKERS).get().await()
+                for (doc in mmSnapshot.documents) {
+                    doc.reference.delete().await()
+                }
+
+                val listSnapshot = db.collection(COLLECTION_LISTINGS).get().await()
+                for (doc in listSnapshot.documents) {
+                    doc.reference.delete().await()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error clearing cloud collections", e)
+            }
+        }
+    }
+
+    // =========================================================================
+    // 4. Visitor Profile & Email Verification Persistence (`users` collection)
+    // =========================================================================
+
+    suspend fun saveVerifiedVisitorToCloud(
+        uid: String,
+        name: String,
+        email: String
+    ) = withContext(Dispatchers.IO) {
+        if (uid.isBlank()) return@withContext
+        val db = getFirestore() ?: return@withContext
+        try {
+            val now = System.currentTimeMillis()
+            val docRef = db.collection(COLLECTION_USERS).document(uid)
+            val existing = try {
+                docRef.get().await()
+            } catch (_: Exception) {
+                null
+            }
+            val createdAt = existing?.getLong("createdAt") ?: now
+            val savedName = name.trim().ifBlank {
+                existing?.getString("name")?.takeIf { it.isNotBlank() } ?: email.substringBefore("@")
+            }
+
+            val data = hashMapOf(
+                "uid" to uid,
+                "name" to savedName,
+                "email" to email.trim(),
+                "role" to "visitor",
+                "emailVerified" to true,
+                "createdAt" to createdAt,
+                "lastLoginAt" to now
+            )
+            docRef.set(data, SetOptions.merge()).await()
+            Log.d(TAG, "Verified visitor $uid saved to Firestore users collection")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save verified visitor to Firestore: ${e.message}", e)
+        }
+    }
+
+    suspend fun fetchVerifiedVisitorNameFromCloud(uid: String): String? = withContext(Dispatchers.IO) {
+        if (uid.isBlank()) return@withContext null
+        val db = getFirestore() ?: return@withContext null
+        try {
+            val doc = db.collection(COLLECTION_USERS).document(uid).get().await()
+            if (doc.exists()) {
+                doc.getString("name")?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // =========================================================================
+    // 5. Real-Time Messaging (`conversations` and `messages` collections)
+    // =========================================================================
+
+    private fun parseConversationDoc(doc: DocumentSnapshot): ConversationEntity? {
+        return try {
+            val id = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id
+            val visitorUid = doc.getString("visitorUid") ?: return null
+            val matchmakerId = doc.getLong("matchmakerId") ?: 0L
+            val matchmakerUsername = doc.getString("matchmakerUsername") ?: ""
+            ConversationEntity(
+                id = id,
+                visitorUid = visitorUid,
+                visitorName = doc.getString("visitorName") ?: "زائر موثق",
+                visitorEmail = doc.getString("visitorEmail") ?: "",
+                matchmakerId = matchmakerId,
+                matchmakerUsername = matchmakerUsername,
+                matchmakerName = doc.getString("matchmakerName") ?: "خطّابة معتمدة",
+                listingId = doc.getLong("listingId"),
+                listingTitle = doc.getString("listingTitle"),
+                lastMessage = doc.getString("lastMessage") ?: "",
+                lastMessageAt = doc.getLong("lastMessageAt") ?: System.currentTimeMillis(),
+                unreadByVisitor = doc.getLong("unreadByVisitor")?.toInt() ?: 0,
+                unreadByMatchmaker = doc.getLong("unreadByMatchmaker")?.toInt() ?: 0,
+                createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse conversation doc ${doc.id}", e)
+            null
+        }
+    }
+
+    private fun parseChatMessageDoc(doc: DocumentSnapshot, fallbackConvId: String = ""): ChatMessageEntity? {
+        return try {
+            val id = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id
+            val convId = doc.getString("conversationId")?.takeIf { it.isNotBlank() } ?: fallbackConvId
+            if (convId.isBlank()) return null
+            ChatMessageEntity(
+                id = id,
+                conversationId = convId,
+                senderId = doc.getString("senderId") ?: "",
+                senderName = doc.getString("senderName") ?: "",
+                senderRole = doc.getString("senderRole") ?: "visitor",
+                text = doc.getString("text") ?: "",
+                status = doc.getString("status") ?: "sent",
+                createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse message doc ${doc.id}", e)
+            null
+        }
+    }
+
+    fun stopConversationsSync() {
+        conversationsPrimaryListener?.remove()
+        conversationsPrimaryListener = null
+        conversationsSecondaryListener?.remove()
+        conversationsSecondaryListener = null
+    }
+
+    fun startConversationsSyncForVisitor(
+        scope: CoroutineScope,
+        visitorUid: String,
+        messagingDao: MessagingDao
+    ) {
+        stopConversationsSync()
+        if (visitorUid.isBlank()) return
+        val db = getFirestore() ?: return
+
+        conversationsPrimaryListener = db.collection(COLLECTION_CONVERSATIONS)
+            .whereEqualTo("visitorUid", visitorUid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.w(TAG, "Visitor conversations listener error: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    scope.launch(Dispatchers.IO) {
+                        val parsed = snapshot.documents.mapNotNull { parseConversationDoc(it) }
+                        if (parsed.isNotEmpty()) {
+                            messagingDao.insertConversations(parsed)
+                        }
+                    }
+                }
+            }
+    }
+
+    fun startConversationsSyncForMatchmaker(
+        scope: CoroutineScope,
+        matchmakerId: Long,
+        matchmakerUsername: String,
+        messagingDao: MessagingDao
+    ) {
+        stopConversationsSync()
+        val db = getFirestore() ?: return
+
+        if (matchmakerUsername.isNotBlank()) {
+            conversationsPrimaryListener = db.collection(COLLECTION_CONVERSATIONS)
+                .whereEqualTo("matchmakerUsername", matchmakerUsername)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        Log.w(TAG, "Matchmaker username conversations listener error: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null) {
+                        scope.launch(Dispatchers.IO) {
+                            val parsed = snapshot.documents.mapNotNull { parseConversationDoc(it) }
+                            if (parsed.isNotEmpty()) {
+                                messagingDao.insertConversations(parsed)
+                            }
+                        }
+                    }
+                }
+        }
+
+        if (matchmakerId > 0L) {
+            conversationsSecondaryListener = db.collection(COLLECTION_CONVERSATIONS)
+                .whereEqualTo("matchmakerId", matchmakerId)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        Log.w(TAG, "Matchmaker ID conversations listener error: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null) {
+                        scope.launch(Dispatchers.IO) {
+                            val parsed = snapshot.documents.mapNotNull { parseConversationDoc(it) }
+                            if (parsed.isNotEmpty()) {
+                                messagingDao.insertConversations(parsed)
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    fun startConversationsSyncForAdmin(
+        scope: CoroutineScope,
+        messagingDao: MessagingDao
+    ) {
+        stopConversationsSync()
+        val db = getFirestore() ?: return
+
+        conversationsPrimaryListener = db.collection(COLLECTION_CONVERSATIONS)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.w(TAG, "Admin conversations listener error: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    scope.launch(Dispatchers.IO) {
+                        val parsed = snapshot.documents.mapNotNull { parseConversationDoc(it) }
+                        if (parsed.isNotEmpty()) {
+                            messagingDao.insertConversations(parsed)
+                        }
+                    }
+                }
+            }
+    }
+
+    fun stopActiveChatMessagesSync() {
+        activeMessagesTopListener?.remove()
+        activeMessagesTopListener = null
+        activeMessagesSubListener?.remove()
+        activeMessagesSubListener = null
+    }
+
+    fun startActiveChatMessagesSync(
+        scope: CoroutineScope,
+        conversationId: String,
+        readerRole: String,
+        messagingDao: MessagingDao
+    ) {
+        stopActiveChatMessagesSync()
+        if (conversationId.isBlank()) return
+        val db = getFirestore() ?: return
+
+        // Listen to subcollection: conversations/{conversationId}/messages
+        activeMessagesSubListener = db.collection(COLLECTION_CONVERSATIONS)
+            .document(conversationId)
+            .collection(COLLECTION_MESSAGES)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.w(TAG, "Subcollection messages listener error: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    scope.launch(Dispatchers.IO) {
+                        val msgs = snapshot.documents.mapNotNull { parseChatMessageDoc(it, conversationId) }
+                        if (msgs.isNotEmpty()) {
+                            messagingDao.insertMessages(msgs)
+                            val hasUnreadIncoming = msgs.any { it.senderRole != readerRole && it.status != "read" }
+                            if (hasUnreadIncoming && (readerRole == "visitor" || readerRole == "matchmaker")) {
+                                markConversationAsReadInCloudAndLocal(conversationId, readerRole, messagingDao)
+                            }
+                        }
+                    }
+                }
+            }
+
+        // Also listen to top-level `messages` collection filtered by conversationId for 100% web interoperability
+        activeMessagesTopListener = db.collection(COLLECTION_MESSAGES)
+            .whereEqualTo("conversationId", conversationId)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.w(TAG, "Top-level messages listener error: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    scope.launch(Dispatchers.IO) {
+                        val msgs = snapshot.documents.mapNotNull { parseChatMessageDoc(it, conversationId) }
+                        if (msgs.isNotEmpty()) {
+                            messagingDao.insertMessages(msgs)
+                            val hasUnreadIncoming = msgs.any { it.senderRole != readerRole && it.status != "read" }
+                            if (hasUnreadIncoming && (readerRole == "visitor" || readerRole == "matchmaker")) {
+                                markConversationAsReadInCloudAndLocal(conversationId, readerRole, messagingDao)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    suspend fun ensureConversationInCloudAndLocal(
+        conversation: ConversationEntity,
+        messagingDao: MessagingDao
+    ): ConversationEntity = withContext(Dispatchers.IO) {
+        val existingLocal = messagingDao.getConversationById(conversation.id)
+        val merged = if (existingLocal != null) {
+            existingLocal.copy(
+                visitorName = conversation.visitorName.ifBlank { existingLocal.visitorName },
+                visitorEmail = conversation.visitorEmail.ifBlank { existingLocal.visitorEmail },
+                matchmakerName = conversation.matchmakerName.ifBlank { existingLocal.matchmakerName },
+                matchmakerUsername = conversation.matchmakerUsername.ifBlank { existingLocal.matchmakerUsername },
+                listingId = conversation.listingId ?: existingLocal.listingId,
+                listingTitle = conversation.listingTitle ?: existingLocal.listingTitle
+            )
+        } else {
+            conversation
+        }
+        messagingDao.insertConversation(merged)
+
+        val db = getFirestore()
+        if (db != null) {
+            try {
+                val docRef = db.collection(COLLECTION_CONVERSATIONS).document(merged.id)
+                val cloudDoc = try {
+                    docRef.get().await()
+                } catch (_: Exception) {
+                    null
+                }
+                if (cloudDoc != null && cloudDoc.exists()) {
+                    val cloudConv = parseConversationDoc(cloudDoc)
+                    if (cloudConv != null) {
+                        val updated = cloudConv.copy(
+                            listingId = conversation.listingId ?: cloudConv.listingId,
+                            listingTitle = conversation.listingTitle ?: cloudConv.listingTitle
+                        )
+                        messagingDao.insertConversation(updated)
+                        if (conversation.listingId != null && cloudConv.listingId != conversation.listingId) {
+                            docRef.set(
+                                mapOf(
+                                    "listingId" to conversation.listingId,
+                                    "listingTitle" to (conversation.listingTitle ?: "")
+                                ),
+                                SetOptions.merge()
+                            ).await()
+                        }
+                        return@withContext updated
+                    }
+                } else {
+                    val map = hashMapOf<String, Any?>(
+                        "id" to merged.id,
+                        "visitorUid" to merged.visitorUid,
+                        "visitorName" to merged.visitorName,
+                        "visitorEmail" to merged.visitorEmail,
+                        "matchmakerId" to merged.matchmakerId,
+                        "matchmakerUsername" to merged.matchmakerUsername,
+                        "matchmakerName" to merged.matchmakerName,
+                        "listingId" to merged.listingId,
+                        "listingTitle" to merged.listingTitle,
+                        "lastMessage" to merged.lastMessage,
+                        "lastMessageAt" to merged.lastMessageAt,
+                        "unreadByVisitor" to merged.unreadByVisitor,
+                        "unreadByMatchmaker" to merged.unreadByMatchmaker,
+                        "createdAt" to merged.createdAt
+                    )
+                    docRef.set(map, SetOptions.merge()).await()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to sync conversation header to Firestore: ${e.message}")
+            }
+        }
+        merged
+    }
+
+    suspend fun sendChatMessageToCloudAndLocal(
+        conversation: ConversationEntity,
+        message: ChatMessageEntity,
+        messagingDao: MessagingDao
+    ) = withContext(Dispatchers.IO) {
+        val isVisitorSender = message.senderRole == "visitor"
+        val updatedConv = conversation.copy(
+            lastMessage = message.text,
+            lastMessageAt = message.createdAt,
+            unreadByMatchmaker = if (isVisitorSender) conversation.unreadByMatchmaker + 1 else conversation.unreadByMatchmaker,
+            unreadByVisitor = if (!isVisitorSender) conversation.unreadByVisitor + 1 else conversation.unreadByVisitor
+        )
+
+        // 1. Save immediately in local Room so no message is ever lost
+        messagingDao.insertConversation(updatedConv)
+        messagingDao.insertMessage(message)
+
+        // 2. Push to Firestore (`conversations/{convId}`, subcollection `messages`, and top-level `messages`)
+        val db = getFirestore() ?: return@withContext
+        try {
+            val convMap = hashMapOf<String, Any?>(
+                "id" to updatedConv.id,
+                "visitorUid" to updatedConv.visitorUid,
+                "visitorName" to updatedConv.visitorName,
+                "visitorEmail" to updatedConv.visitorEmail,
+                "matchmakerId" to updatedConv.matchmakerId,
+                "matchmakerUsername" to updatedConv.matchmakerUsername,
+                "matchmakerName" to updatedConv.matchmakerName,
+                "listingId" to updatedConv.listingId,
+                "listingTitle" to updatedConv.listingTitle,
+                "lastMessage" to updatedConv.lastMessage,
+                "lastMessageAt" to updatedConv.lastMessageAt,
+                "createdAt" to updatedConv.createdAt
+            )
+            if (isVisitorSender) {
+                convMap["unreadByMatchmaker"] = FieldValue.increment(1)
+            } else {
+                convMap["unreadByVisitor"] = FieldValue.increment(1)
+            }
+
+            val deliveredMsg = message.copy(status = "delivered")
+            val msgMap = hashMapOf<String, Any>(
+                "id" to deliveredMsg.id,
+                "conversationId" to deliveredMsg.conversationId,
+                "senderId" to deliveredMsg.senderId,
+                "senderName" to deliveredMsg.senderName,
+                "senderRole" to deliveredMsg.senderRole,
+                "text" to deliveredMsg.text,
+                "status" to deliveredMsg.status,
+                "createdAt" to deliveredMsg.createdAt
+            )
+
+            db.collection(COLLECTION_CONVERSATIONS)
+                .document(updatedConv.id)
+                .set(convMap, SetOptions.merge())
+                .await()
+
+            db.collection(COLLECTION_CONVERSATIONS)
+                .document(updatedConv.id)
+                .collection(COLLECTION_MESSAGES)
+                .document(deliveredMsg.id)
+                .set(msgMap, SetOptions.merge())
+                .await()
+
+            db.collection(COLLECTION_MESSAGES)
+                .document(deliveredMsg.id)
+                .set(msgMap, SetOptions.merge())
+                .await()
+
+            messagingDao.insertMessage(deliveredMsg)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to push chat message to Firestore: ${e.message}", e)
+        }
+    }
+
+    suspend fun markConversationAsReadInCloudAndLocal(
+        conversationId: String,
+        readerRole: String, // "visitor" | "matchmaker"
+        messagingDao: MessagingDao
+    ) = withContext(Dispatchers.IO) {
+        if (conversationId.isBlank()) return@withContext
+        if (readerRole == "visitor") {
+            messagingDao.clearUnreadForVisitor(conversationId)
+        } else if (readerRole == "matchmaker") {
+            messagingDao.clearUnreadForMatchmaker(conversationId)
+        }
+        messagingDao.markIncomingMessagesAsRead(conversationId, readerRole)
+
+        val db = getFirestore() ?: return@withContext
+        try {
+            val unreadField = if (readerRole == "visitor") "unreadByVisitor" else "unreadByMatchmaker"
+            db.collection(COLLECTION_CONVERSATIONS)
+                .document(conversationId)
+                .set(mapOf(unreadField to 0), SetOptions.merge())
+                .await()
+
+            val subDocs = db.collection(COLLECTION_CONVERSATIONS)
+                .document(conversationId)
+                .collection(COLLECTION_MESSAGES)
+                .get()
+                .await()
+            for (doc in subDocs.documents) {
+                val senderRole = doc.getString("senderRole") ?: ""
+                val status = doc.getString("status") ?: ""
+                if (senderRole != readerRole && status != "read") {
+                    doc.reference.set(mapOf("status" to "read"), SetOptions.merge())
+                }
+            }
+
+            val topDocs = db.collection(COLLECTION_MESSAGES)
+                .whereEqualTo("conversationId", conversationId)
+                .get()
+                .await()
+            for (doc in topDocs.documents) {
+                val senderRole = doc.getString("senderRole") ?: ""
+                val status = doc.getString("status") ?: ""
+                if (senderRole != readerRole && status != "read") {
+                    doc.reference.set(mapOf("status" to "read"), SetOptions.merge())
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to mark messages as read in Firestore: ${e.message}")
+        }
+    }
+}

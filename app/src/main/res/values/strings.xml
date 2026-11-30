@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">خطابه مسيار</string>
+    <string name="alias_khataba_misyar">خطابه مسيار</string>
+    <string name="alias_zawaj_misyar">زواج مسيار</string>
+    <string name="alias_khataba_zawaj">خطابة زواج</string>
+    <string name="alias_khatabat_misyar">خطابات مسيار</string>
+    <string name="alias_khatabat_arab">خطابات الوطن العربي</string>
+</resources>
