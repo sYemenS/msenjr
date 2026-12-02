@@ -24,6 +24,10 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
@@ -33,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +74,15 @@ fun DirectoryScreen(
     val selectedCity by viewModel.dirCity.collectAsStateWithLifecycle()
     val searchQuery by viewModel.dirSearch.collectAsStateWithLifecycle()
     val feeUiState by viewModel.playBillingManager.feeUiState.collectAsStateWithLifecycle()
+    val session by viewModel.session.collectAsStateWithLifecycle()
+    val remoteConfig by viewModel.appRemoteConfig.collectAsStateWithLifecycle()
+    val isAdmin = session.role == com.example.data.model.UserRole.ADMIN
+    var adminEditMatchmaker by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<com.example.data.model.MatchmakerEntity?>(null)
+    }
+    var adminDeleteMatchmaker by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<com.example.data.model.MatchmakerEntity?>(null)
+    }
 
     BackHandler(enabled = searchQuery.isNotBlank() || selectedCity != "الكل" || selectedCountry != "الكل") {
         when {
@@ -276,21 +290,65 @@ fun DirectoryScreen(
                 }
 
                 items(matchmakers, key = { it.id }) { mm ->
-                    MatchmakerCard(
-                        matchmaker = mm,
-                        onProfileClick = { onMatchmakerSelected(mm.id) },
-                        onPayFeeClick = {
-                            viewModel.playBillingManager.launchKhatabaFeePurchaseFlow(context, mm)
-                        },
-                        isPayingFee = feeUiState.isLoading && feeUiState.loadingMatchmakerId == mm.id,
-                        onInAppChatClick = {
-                            viewModel.startOrOpenConversationWithMatchmaker(
-                                matchmaker = mm,
-                                listing = null,
-                                onOpenChatScreen = onNavigateToMessages
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MatchmakerCard(
+                            matchmaker = mm,
+                            onProfileClick = { onMatchmakerSelected(mm.id) },
+                            onPayFeeClick = {
+                                viewModel.playBillingManager.launchKhatabaFeePurchaseFlow(context, mm)
+                            },
+                            isPayingFee = feeUiState.isLoading && feeUiState.loadingMatchmakerId == mm.id,
+                            onInAppChatClick = {
+                                viewModel.startOrOpenConversationWithMatchmaker(
+                                    matchmaker = mm,
+                                    listing = null,
+                                    onOpenChatScreen = onNavigateToMessages
+                                )
+                            }
+                        )
+                        if (isAdmin) {
+                            val isFeatured = remoteConfig.featuredMatchmakerId == mm.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                com.example.ui.screens.admin.MiniActionChip(
+                                    label = "تعديل",
+                                    icon = androidx.compose.material.icons.Icons.Rounded.Edit,
+                                    bg = PastelPrimaryBg,
+                                    border = com.example.ui.theme.PastelPrimaryBorder,
+                                    contentColor = com.example.ui.theme.PastelPrimaryText,
+                                    onClick = { adminEditMatchmaker = mm }
+                                )
+                                com.example.ui.screens.admin.MiniActionChip(
+                                    label = if (mm.isVerified) "إلغاء التوثيق" else "توثيق",
+                                    icon = androidx.compose.material.icons.Icons.Rounded.Verified,
+                                    bg = if (mm.isVerified) com.example.ui.theme.PastelVerifyBg else com.example.ui.theme.InputBackground,
+                                    border = if (mm.isVerified) com.example.ui.theme.PastelVerifyBorder else com.example.ui.theme.CardBorder,
+                                    contentColor = if (mm.isVerified) com.example.ui.theme.PastelVerifyText else TextSecondary,
+                                    onClick = { viewModel.adminToggleMatchmakerVerified(mm) }
+                                )
+                                com.example.ui.screens.admin.MiniActionChip(
+                                    label = if (isFeatured) "إلغاء التمييز" else "تمييز بالأعلى",
+                                    icon = androidx.compose.material.icons.Icons.Rounded.Star,
+                                    bg = if (isFeatured) com.example.ui.theme.PastelEditBg else com.example.ui.theme.InputBackground,
+                                    border = if (isFeatured) com.example.ui.theme.PastelEditBorder else com.example.ui.theme.CardBorder,
+                                    contentColor = if (isFeatured) com.example.ui.theme.PastelEditText else TextSecondary,
+                                    onClick = { viewModel.adminToggleFeaturedMatchmaker(mm) }
+                                )
+                                com.example.ui.screens.admin.MiniActionChip(
+                                    label = "حذف",
+                                    icon = androidx.compose.material.icons.Icons.Rounded.Delete,
+                                    bg = com.example.ui.theme.PastelDeleteBg,
+                                    border = com.example.ui.theme.PastelDeleteBorder,
+                                    contentColor = com.example.ui.theme.PastelDeleteText,
+                                    onClick = { adminDeleteMatchmaker = mm }
+                                )
+                            }
                         }
-                    )
+                    }
                 }
 
                 item {
@@ -298,5 +356,41 @@ fun DirectoryScreen(
                 }
             }
         }
+    }
+
+    adminEditMatchmaker?.let { mm ->
+        com.example.ui.screens.admin.AdminEditMatchmakerDialog(
+            matchmaker = mm,
+            viewModel = viewModel,
+            onDismiss = { adminEditMatchmaker = null }
+        )
+    }
+
+    adminDeleteMatchmaker?.let { mm ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { adminDeleteMatchmaker = null },
+            containerColor = CardSurface,
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("حذف الخطّابة", fontWeight = FontWeight.Bold, color = TextPrimary) },
+            text = { Text("هل تريد حذف حساب (${mm.fullName}) وجميع عروضها نهائياً؟", color = TextSecondary) },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = {
+                        viewModel.adminDeleteMatchmaker(mm.id)
+                        adminDeleteMatchmaker = null
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = com.example.ui.theme.PastelDeleteText
+                    )
+                ) {
+                    Text("حذف نهائي", color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { adminDeleteMatchmaker = null }) {
+                    Text("إلغاء", color = TextSecondary)
+                }
+            }
+        )
     }
 }

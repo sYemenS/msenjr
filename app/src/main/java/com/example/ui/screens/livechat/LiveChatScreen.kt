@@ -1,6 +1,12 @@
 package com.example.ui.screens.livechat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +49,11 @@ import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.outlined.Mood
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,13 +69,16 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +90,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -83,6 +99,7 @@ import com.example.data.model.PrivateChatTarget
 import com.example.data.model.PublicChatMessage
 import com.example.data.model.containsDisallowedLiveChatLink
 import com.example.ui.components.MatchmakerAvatar
+import com.example.ui.components.OrbLoadingIndicator
 import com.example.ui.theme.AppBackground
 import com.example.ui.theme.CardSurface
 import com.example.ui.theme.DividerLight
@@ -104,6 +121,8 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.AppViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -129,6 +148,9 @@ fun LiveChatScreen(
     val liveChatError by viewModel.liveChatError.collectAsStateWithLifecycle()
     val showQuickLoginModal by viewModel.showQuickLoginModal.collectAsStateWithLifecycle()
     val isQuickLoginLoading by viewModel.isQuickLoginLoading.collectAsStateWithLifecycle()
+    val session by viewModel.session.collectAsStateWithLifecycle()
+    val remoteConfig by viewModel.appRemoteConfig.collectAsStateWithLifecycle()
+    val isAdmin = session.role == com.example.data.model.UserRole.ADMIN
 
     var inputText by remember { mutableStateOf("") }
     var replyingTo by remember { mutableStateOf<PublicChatMessage?>(null) }
@@ -141,6 +163,14 @@ fun LiveChatScreen(
     var messageToBlock by remember { mutableStateOf<PublicChatMessage?>(null) }
 
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val showScrollToBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 5 && lastVisible < total - 3
+        }
+    }
 
     // Trigger quick login ONCE for new users and start 3-second polling loop while open
     LaunchedEffect(Unit) {
@@ -258,26 +288,88 @@ fun LiveChatScreen(
             }
         }
 
-        // 2. Real-Time Message List
+        // Discreet inline Admin Live Chat controls (only visible when logged in as Admin)
+        if (isAdmin) {
+            Surface(
+                color = PastelPrimaryBg.copy(alpha = 0.75f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    com.example.ui.screens.admin.MiniActionChip(
+                        label = if (remoteConfig.liveChatLocked) "فتح الدردشة" else "قفل الدردشة",
+                        icon = if (remoteConfig.liveChatLocked) androidx.compose.material.icons.Icons.Rounded.LockOpen else androidx.compose.material.icons.Icons.Rounded.Lock,
+                        bg = CardSurface,
+                        border = PastelPrimaryBorder,
+                        contentColor = PastelPrimaryText,
+                        onClick = {
+                            viewModel.adminUpdateRemoteConfig(
+                                if (remoteConfig.liveChatLocked) "تم فتح الكتابة بالدردشة" else "تم قفل الكتابة بالدردشة"
+                            ) { it.copy(liveChatLocked = !it.liveChatLocked) }
+                        }
+                    )
+                    com.example.ui.screens.admin.MiniActionChip(
+                        label = if (remoteConfig.liveChatEnabled) "إيقاف مؤقت" else "تفعيل الدردشة",
+                        icon = androidx.compose.material.icons.Icons.Rounded.Block,
+                        bg = CardSurface,
+                        border = PastelPrimaryBorder,
+                        contentColor = PastelPrimaryText,
+                        onClick = {
+                            viewModel.adminUpdateRemoteConfig(
+                                if (remoteConfig.liveChatEnabled) "تم إيقاف الدردشة مؤقتاً" else "تم تفعيل الدردشة"
+                            ) { it.copy(liveChatEnabled = !it.liveChatEnabled) }
+                        }
+                    )
+                }
+            }
+        }
+
+        // 2. Real-Time Message List (or neutral unavailable screen if disabled for non-admins)
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
             when {
-                isLoading && messages.isEmpty() -> {
+                !remoteConfig.liveChatEnabled && !isAdmin -> {
                     Column(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        CircularProgressIndicator(color = ModernPurple)
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Icon(
+                            imageVector = Icons.Filled.Forum,
+                            contentDescription = null,
+                            tint = TextMuted,
+                            modifier = Modifier.size(44.dp)
+                        )
                         Text(
-                            text = "جاري تحميل رسائل الدردشة المباشرة...",
-                            fontSize = 13.5.sp,
-                            color = TextMuted
+                            text = "الدردشة المباشرة غير متاحة حالياً",
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "يرجى المحاولة لاحقاً، يمكنك الاستمرار في تصفح العروض والمراسلة الخاصة.",
+                            fontSize = 12.5.sp,
+                            color = TextSecondary,
+                            textAlign = TextAlign.Center
                         )
                     }
+                }
+                isLoading && messages.isEmpty() -> {
+                    OrbLoadingIndicator(
+                        label = "جاري تحميل رسائل الدردشة المباشرة...",
+                        modifier = Modifier.align(Alignment.Center)
+                    )
                 }
                 messages.isEmpty() -> {
                     LiveChatEmptyState(
@@ -300,31 +392,87 @@ fun LiveChatScreen(
                             key = { it.id }
                         ) { msg ->
                             val isOwn = identity != null && msg.senderId == identity?.uid
-                            LiveChatMessageCard(
-                                message = msg,
-                                isOwnMessage = isOwn,
-                                onAuthorClick = {
-                                    if (!isOwn && msg.senderId.isNotBlank()) {
-                                        selectedProfileTarget = PrivateChatTarget(
-                                            userId = msg.senderId,
-                                            displayName = msg.senderName,
-                                            role = msg.senderRole,
-                                            avatarUrl = msg.senderAvatar,
-                                            gender = msg.senderGender,
-                                            country = msg.senderCountry,
-                                            sourceMessage = msg
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                LiveChatMessageCard(
+                                    message = msg,
+                                    isOwnMessage = isOwn,
+                                    onAuthorClick = {
+                                        if (!isOwn && msg.senderId.isNotBlank()) {
+                                            selectedProfileTarget = PrivateChatTarget(
+                                                userId = msg.senderId,
+                                                displayName = msg.senderName,
+                                                role = msg.senderRole,
+                                                avatarUrl = msg.senderAvatar,
+                                                gender = msg.senderGender,
+                                                country = msg.senderCountry,
+                                                sourceMessage = msg
+                                            )
+                                        }
+                                    },
+                                    onReplyClick = {
+                                        if (identity == null) viewModel.openQuickLoginModal()
+                                        else replyingTo = msg
+                                    },
+                                    onReportClick = { messageToReport = msg },
+                                    onBlockClick = { messageToBlock = msg }
+                                )
+                                if (isAdmin) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        com.example.ui.screens.admin.MiniActionChip(
+                                            label = "حذف للجميع",
+                                            icon = androidx.compose.material.icons.Icons.Rounded.Delete,
+                                            bg = PastelDeleteBg,
+                                            border = com.example.ui.theme.PastelDeleteBorder,
+                                            contentColor = PastelDeleteText,
+                                            onClick = { viewModel.adminDeletePublicChatMessage(msg.id) }
                                         )
+                                        if (!msg.isAdmin && msg.senderId.isNotBlank() && msg.senderId !in remoteConfig.bannedUserIds) {
+                                            com.example.ui.screens.admin.MiniActionChip(
+                                                label = "حظر العضو",
+                                                icon = androidx.compose.material.icons.Icons.Rounded.Block,
+                                                bg = com.example.ui.theme.PastelEditBg,
+                                                border = com.example.ui.theme.PastelEditBorder,
+                                                contentColor = com.example.ui.theme.PastelEditText,
+                                                onClick = { viewModel.adminBanUserGlobally(msg.senderId, msg.senderName) }
+                                            )
+                                        }
                                     }
-                                },
-                                onReplyClick = {
-                                    if (identity == null) viewModel.openQuickLoginModal()
-                                    else replyingTo = msg
-                                },
-                                onReportClick = { messageToReport = msg },
-                                onBlockClick = { messageToBlock = msg }
-                            )
+                                }
+                            }
                         }
                     }
+                }
+            }
+
+            // Floating scroll-to-bottom button when scrolled up away from newest messages
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showScrollToBottom && messages.isNotEmpty(),
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut() + scaleOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(14.dp)
+            ) {
+                SmallFloatingActionButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            if (messages.isNotEmpty()) {
+                                listState.animateScrollToItem(messages.lastIndex)
+                            }
+                        }
+                    },
+                    shape = CircleShape,
+                    containerColor = CardSurface,
+                    contentColor = ModernPurple,
+                    modifier = Modifier.testTag("live_chat_scroll_bottom_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "النزول لآخر رسالة"
+                    )
                 }
             }
         }
@@ -338,33 +486,52 @@ fun LiveChatScreen(
             )
         }
 
-        // 4. Bottom Input Bar (Reply strip + Link Warning + Emoji bar + Text-only composer)
-        LiveChatInputBar(
-            inputText = inputText,
-            onInputChange = { value ->
-                inputText = value
-                if (linkWarningText != null && !containsDisallowedLiveChatLink(value)) {
-                    linkWarningText = null
-                }
-            },
-            hasIdentity = identity != null,
-            replyingTo = replyingTo,
-            onCancelReply = { replyingTo = null },
-            linkWarningText = linkWarningText,
-            onDismissLinkWarning = { linkWarningText = null },
-            showEmojiBar = showEmojiBar,
-            onToggleEmojiBar = { showEmojiBar = !showEmojiBar },
-            onEmojiSelected = { emoji ->
-                if (identity == null) {
-                    viewModel.openQuickLoginModal()
-                } else {
-                    inputText += emoji
-                }
-            },
-            onRequestQuickLogin = { viewModel.openQuickLoginModal() },
-            isSending = isSending,
-            onSendClick = { triggerSend() }
-        )
+        // 4. Bottom Input Bar (respects liveChatEnabled / liveChatLocked silently for non-admins)
+        if (!isAdmin && (!remoteConfig.liveChatEnabled || remoteConfig.liveChatLocked)) {
+            Surface(
+                color = CardSurface,
+                shadowElevation = 4.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (!remoteConfig.liveChatEnabled) "الدردشة المباشرة غير متاحة حالياً" else "المحادثة في وضع القراءة فقط حالياً",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                )
+            }
+        } else {
+            LiveChatInputBar(
+                inputText = inputText,
+                onInputChange = { value ->
+                    inputText = value
+                    if (linkWarningText != null && !containsDisallowedLiveChatLink(value)) {
+                        linkWarningText = null
+                    }
+                },
+                hasIdentity = identity != null,
+                replyingTo = replyingTo,
+                onCancelReply = { replyingTo = null },
+                linkWarningText = linkWarningText,
+                onDismissLinkWarning = { linkWarningText = null },
+                showEmojiBar = showEmojiBar,
+                onToggleEmojiBar = { showEmojiBar = !showEmojiBar },
+                onEmojiSelected = { emoji ->
+                    if (identity == null) {
+                        viewModel.openQuickLoginModal()
+                    } else {
+                        inputText += emoji
+                    }
+                },
+                onRequestQuickLogin = { viewModel.openQuickLoginModal() },
+                isSending = isSending,
+                onSendClick = { triggerSend() }
+            )
+        }
     }
 
     // Message Author Mini-Profile Dialog with "دردشة خاصة" button
@@ -1059,6 +1226,22 @@ private fun LiveChatInputBar(
     isSending: Boolean,
     onSendClick: () -> Unit
 ) {
+    val shakeOffset = remember { Animatable(0f) }
+    val shakeScope = rememberCoroutineScope()
+
+    fun triggerSendOrShake() {
+        if (hasIdentity && inputText.isBlank()) {
+            shakeScope.launch {
+                val offsets = listOf(-14f, 14f, -10f, 10f, -6f, 6f, 0f)
+                offsets.forEach { target ->
+                    shakeOffset.animateTo(target, animationSpec = tween(durationMillis = 42))
+                }
+            }
+        } else {
+            onSendClick()
+        }
+    }
+
     Surface(
         color = CardSurface,
         shadowElevation = 8.dp,
@@ -1219,7 +1402,11 @@ private fun LiveChatInputBar(
                 }
 
                 // Text Field
-                Box(modifier = Modifier.weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
+                ) {
                     OutlinedTextField(
                         value = inputText,
                         onValueChange = { value ->
@@ -1257,7 +1444,7 @@ private fun LiveChatInputBar(
                             unfocusedPlaceholderColor = Color(0xFF6B7280)
                         ),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { onSendClick() }),
+                        keyboardActions = KeyboardActions(onSend = { triggerSendOrShake() }),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("live_chat_message_input")
@@ -1282,7 +1469,7 @@ private fun LiveChatInputBar(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .clickable(enabled = !isSending, onClick = onSendClick)
+                        .clickable(enabled = !isSending, onClick = { triggerSendOrShake() })
                         .testTag("live_chat_send_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {

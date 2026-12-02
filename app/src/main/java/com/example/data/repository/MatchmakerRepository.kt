@@ -341,8 +341,73 @@ class MatchmakerRepository(
         } catch (_: Exception) {}
     }
 
+    suspend fun adminCreateMarriageListing(listing: MarriageListingEntity): Result<Long> = withContext(Dispatchers.IO) {
+        val cleanedListing = listing.copy(
+            title = listing.title.trim().replace(Regex("\\s+"), " "),
+            city = listing.city.trim().replace(Regex("\\s+"), " "),
+            country = listing.country.trim().replace(Regex("\\s+"), " "),
+            nationality = listing.nationality.trim().replace(Regex("\\s+"), " "),
+            maritalStatus = listing.maritalStatus.trim().replace(Regex("\\s+"), " "),
+            education = listing.education.trim().replace(Regex("\\s+"), " "),
+            job = listing.job.trim().replace(Regex("\\s+"), " "),
+            specificationsSought = listing.specificationsSought.trim().replace(Regex("\\s+"), " "),
+            notes = listing.notes.trim().replace(Regex("\\s+"), " ")
+        )
+        val newId = marriageListingDao.insertListing(cleanedListing)
+        val savedListing = cleanedListing.copy(id = newId)
+        try {
+            FirestoreSyncManager.saveListingToCloud(savedListing)
+        } catch (_: Exception) {}
+        try {
+            SupabaseSyncManager.upsertPost(savedListing)
+        } catch (_: Exception) {}
+        Result.success(newId)
+    }
+
+    suspend fun adminUpdateMarriageListing(listing: MarriageListingEntity): Result<Unit> = withContext(Dispatchers.IO) {
+        val cleanedListing = listing.copy(
+            title = listing.title.trim().replace(Regex("\\s+"), " "),
+            city = listing.city.trim().replace(Regex("\\s+"), " "),
+            country = listing.country.trim().replace(Regex("\\s+"), " "),
+            nationality = listing.nationality.trim().replace(Regex("\\s+"), " "),
+            maritalStatus = listing.maritalStatus.trim().replace(Regex("\\s+"), " "),
+            education = listing.education.trim().replace(Regex("\\s+"), " "),
+            job = listing.job.trim().replace(Regex("\\s+"), " "),
+            specificationsSought = listing.specificationsSought.trim().replace(Regex("\\s+"), " "),
+            notes = listing.notes.trim().replace(Regex("\\s+"), " ")
+        )
+        marriageListingDao.updateListing(cleanedListing)
+        try {
+            FirestoreSyncManager.saveListingToCloud(cleanedListing)
+        } catch (_: Exception) {}
+        try {
+            SupabaseSyncManager.upsertPost(cleanedListing)
+        } catch (_: Exception) {}
+        Result.success(Unit)
+    }
+
     suspend fun toggleListingStatus(listingId: Long, isActive: Boolean) = withContext(Dispatchers.IO) {
         marriageListingDao.toggleActive(listingId, isActive)
+        val updated = marriageListingDao.getListingByIdWithMatchmaker(listingId).first()?.listing
+        if (updated != null) {
+            try {
+                FirestoreSyncManager.saveListingToCloud(updated)
+            } catch (_: Exception) {}
+            try {
+                SupabaseSyncManager.upsertPost(updated)
+            } catch (_: Exception) {}
+        }
+    }
+
+    suspend fun adminSetMatchmakerVerified(matchmaker: MatchmakerEntity, verified: Boolean) = withContext(Dispatchers.IO) {
+        val updated = matchmaker.copy(isVerified = verified)
+        matchmakerDao.updateMatchmaker(updated)
+        try {
+            FirestoreSyncManager.saveMatchmakerToCloud(updated)
+        } catch (_: Exception) {}
+        try {
+            SupabaseSyncManager.upsertMatchmaker(updated)
+        } catch (_: Exception) {}
     }
 
     // Inquiries

@@ -1,0 +1,3037 @@
+Directory structure:
+└── lenivalestevao-flutter-chat-ui/
+    ├── README.md
+    ├── analysis_options.yaml
+    ├── LICENSE
+    ├── pubspec.yaml
+    ├── lib/
+    │   ├── main.dart
+    │   ├── core/
+    │   │   ├── format.dart
+    │   │   ├── scope.dart
+    │   │   ├── theme.dart
+    │   │   └── widgets.dart
+    │   ├── data/
+    │   │   ├── chat_store.dart
+    │   │   ├── models.dart
+    │   │   └── seed.dart
+    │   ├── features/
+    │   │   ├── bubbles.dart
+    │   │   ├── call_screen.dart
+    │   │   ├── calls_tab.dart
+    │   │   ├── chat_pane.dart
+    │   │   ├── composer.dart
+    │   │   ├── conversations_pane.dart
+    │   │   ├── home_shell.dart
+    │   │   └── image_viewer.dart
+    │   └── services/
+    │       ├── device_media_service.dart
+    │       └── media_service.dart
+    ├── test/
+    │   ├── chat_test.dart
+    │   └── fakes.dart
+    └── .github/
+        └── workflows/
+            └── pages.yml
+
+================================================
+FILE: README.md
+================================================
+# 💬 Flutter Chat UI (WhatsApp style)
+
+[![Live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://lenivalestevao.github.io/flutter-chat-ui/) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) ![Flutter](https://img.shields.io/badge/Flutter-3.32%2B-02569B?logo=flutter&logoColor=white) ![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20Web-lightgrey)
+
+**[▶ Try the live demo in your browser](https://lenivalestevao.github.io/flutter-chat-ui/)**: send messages, switch to dark mode and open the Calls tab. Nothing to install.
+
+<img src="docs/screens.svg?v=1" alt="App screens" width="100%">
+
+<sub>Preview: design illustration of the screens, in the light theme. Run the app to see the real thing.</sub>
+
+A free Flutter template for a WhatsApp-style messenger: chats and calls tabs, **voice and video call screens**, **photos**, **voice messages** you record and play, **location sharing** and read receipts (✓ ✓✓ and blue ✓✓). Material 3, light and dark themes. It is the Flutter version of [Chatly for React](https://github.com/lenivalestevao/react-chat-ui).
+
+## Features
+
+- **Chats tab**: avatars, preview ("📷 Photo", "🎤 0:14", "📍 Location"), time, unread badges, live search
+- **Calls tab**: call history (incoming, outgoing, missed) with a "Call again" button
+- **Voice call and video call screens**: ringing, connected timer, mute, speaker, camera on/off, end call. Every call is added to the chat and to the Calls tab
+- **Photos**: pick from the gallery or take one with the camera, tap to open full screen with pinch to zoom
+- **Voice messages**: tap the mic to record, send or discard, play with a waveform and progress
+- **Location**: share your current position as a map card with coordinates
+- **Read receipts**: one grey tick, two grey ticks, two blue ticks
+- **Typing indicator** and a simulated reply for every kind of message
+- **Adaptive**: two panes on tablets, desktop and web; list, then thread on phones
+- Light and dark themes generated from one seed color
+
+> **Calls are a UI simulation.** The screens, the timer and the call log work, but no audio or video travels between devices. See "Real calls" below.
+
+## Run it
+
+```bash
+flutter create . --platforms=android,ios,web
+flutter pub get
+flutter run
+```
+
+`flutter create .` only adds the platform folders and keeps this repo's `lib/` and `pubspec.yaml`. Needs Flutter 3.32 or newer. Run the tests with `flutter test`.
+
+## Platform setup (needed for photos, voice and location)
+
+**Android**: add to `android/app/src/main/AndroidManifest.xml`, inside `<manifest>`:
+
+```xml
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+<uses-permission android:name="android.permission.CAMERA" />
+<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+```
+
+**iOS**: add to `ios/Runner/Info.plist`:
+
+```xml
+<key>NSMicrophoneUsageDescription</key><string>Record voice messages</string>
+<key>NSCameraUsageDescription</key><string>Take photos to send</string>
+<key>NSPhotoLibraryUsageDescription</key><string>Choose photos to send</string>
+<key>NSLocationWhenInUseUsageDescription</key><string>Share your location in a chat</string>
+```
+
+Without these, the app still runs; the attach and mic buttons just show a short message when permission is missing.
+
+## Packages
+
+| Package | Used for |
+|---|---|
+| `image_picker` | Gallery and camera |
+| `record` | Recording voice messages |
+| `audioplayers` | Playing voice messages |
+| `geolocator` | Current location |
+| `path_provider` | Temporary folder for recordings |
+
+All device access sits behind one small interface, `MediaService`. The app uses `DeviceMediaService`; the tests use a fake, so they run without a phone.
+
+## Structure
+
+| Path | Purpose |
+|---|---|
+| `lib/main.dart` | App entry, theme and store |
+| `lib/core/` | Theme, formatting, `ChatScope`, avatar, badge and typing dots |
+| `lib/data/models.dart` | `Message` (text, image, audio, location, call), `Conversation`, `CallInfo` |
+| `lib/data/chat_store.dart` | State: search, send, ticks, voice playback, call log, theme |
+| `lib/data/seed.dart` | Demo conversations and canned replies |
+| `lib/services/` | `MediaService` interface and the real `DeviceMediaService` |
+| `lib/features/` | Home shell, chats and calls tabs, chat pane, bubbles, composer, call screen, image viewer |
+| `test/` | Logic and UI tests with a fake `MediaService` |
+
+## Make it yours
+
+1. Change `brand` in `lib/core/theme.dart` and the name in `lib/main.dart`.
+2. Edit the demo data in `lib/data/seed.dart`, or start empty with `ChatStore(media: ..., demo: false)`.
+3. Connect a backend: replace the `Timer`s in `ChatStore._post` with your API or WebSocket, and call `_append` when a message arrives. Upload photos and audio files, and store the URL in the message.
+4. Show a real map in `_LocationBody` (for example with `flutter_map`).
+5. Save chats between launches with `shared_preferences` or a local database.
+
+## Real calls
+
+To carry real audio and video, put a call SDK inside `CallScreen` (`lib/features/call_screen.dart`): `flutter_webrtc` with your own signaling server, or a hosted service such as LiveKit or Agora. Keep `store.logCall(...)` when the call ends so the history keeps working.
+
+## License
+
+MIT. Free for personal and commercial use.
+
+If this template saved you time, a ⭐ on the repo helps other developers find it.
+
+
+
+================================================
+FILE: analysis_options.yaml
+================================================
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  language:
+    strict-casts: true
+    strict-raw-types: true
+
+linter:
+  rules:
+    prefer_const_constructors: true
+    prefer_const_literals_to_create_immutables: true
+    prefer_single_quotes: true
+    always_declare_return_types: true
+    avoid_print: true
+    unawaited_futures: true
+    use_build_context_synchronously: true
+
+
+
+================================================
+FILE: LICENSE
+================================================
+MIT License
+
+Copyright (c) 2026 Leni Junior
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+
+================================================
+FILE: pubspec.yaml
+================================================
+name: chatly_chat
+description: Free Flutter chat UI template in the style of WhatsApp. Voice and video call screens, image, voice message and location sharing, read receipts.
+publish_to: "none"
+version: 2.0.0+1
+
+environment:
+  sdk: ^3.8.0
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  image_picker: ^1.1.2
+  record: ^6.0.0
+  audioplayers: ^6.1.0
+  geolocator: ^13.0.2
+  path_provider: ^2.1.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+
+
+================================================
+FILE: lib/main.dart
+================================================
+import 'package:flutter/material.dart';
+
+import 'core/scope.dart';
+import 'core/theme.dart';
+import 'data/chat_store.dart';
+import 'features/home_shell.dart';
+import 'services/device_media_service.dart';
+
+void main() => runApp(const ChatlyApp());
+
+class ChatlyApp extends StatefulWidget {
+  /// Pass a [store] to control the data (tests, previews). Otherwise the app owns one.
+  const ChatlyApp({super.key, this.store});
+
+  final ChatStore? store;
+
+  @override
+  State<ChatlyApp> createState() => _ChatlyAppState();
+}
+
+class _ChatlyAppState extends State<ChatlyApp> {
+  late final ChatStore _store = widget.store ?? ChatStore(media: DeviceMediaService());
+
+  @override
+  void dispose() {
+    if (widget.store == null) _store.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ChatScope(
+      store: _store,
+      child: ListenableBuilder(
+        listenable: _store,
+        builder: (context, _) {
+          return MaterialApp(
+            title: 'Chatly',
+            debugShowCheckedModeBanner: false,
+            theme: buildTheme(Brightness.light),
+            darkTheme: buildTheme(Brightness.dark),
+            themeMode: _store.themeMode,
+            home: const HomeShell(),
+          );
+        },
+      ),
+    );
+  }
+}
+
+
+
+================================================
+FILE: lib/core/format.dart
+================================================
+import '../data/models.dart';
+
+const _months = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+String initials(String name) {
+  final parts = name.split(' ').where((p) => p.isNotEmpty).take(2);
+  return parts.map((p) => p[0].toUpperCase()).join();
+}
+
+String formatTime(DateTime t) {
+  final h = t.hour.toString().padLeft(2, '0');
+  final m = t.minute.toString().padLeft(2, '0');
+  return '$h:$m';
+}
+
+/// 75 seconds becomes "1:15".
+String formatDuration(Duration d) {
+  final s = (d.inSeconds % 60).toString().padLeft(2, '0');
+  return '${d.inMinutes}:$s';
+}
+
+DateTime dayOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+/// "Today", "Yesterday" or a short date such as "Nov 20".
+String dayLabel(DateTime at, DateTime now) {
+  // UTC dates avoid daylight saving surprises when counting days.
+  final a = DateTime.utc(at.year, at.month, at.day);
+  final b = DateTime.utc(now.year, now.month, now.day);
+  final diff = b.difference(a).inDays;
+  if (diff == 0) return 'Today';
+  if (diff == 1) return 'Yesterday';
+  return '${_months[at.month - 1]} ${at.day}';
+}
+
+class DayGroup {
+  const DayGroup(this.label, this.messages);
+
+  final String label;
+  final List<Message> messages;
+}
+
+/// Groups messages by calendar day, keeping their order.
+List<DayGroup> groupByDay(List<Message> messages, DateTime now) {
+  final groups = <DayGroup>[];
+  DateTime? currentDay;
+  for (final m in messages) {
+    final d = dayOnly(m.at);
+    if (currentDay != null && d == currentDay) {
+      groups.last.messages.add(m);
+    } else {
+      currentDay = d;
+      groups.add(DayGroup(dayLabel(m.at, now), [m]));
+    }
+  }
+  return groups;
+}
+
+/// "Missed video call", "Cancelled voice call", "Voice call"...
+String callTitle(Message m) {
+  final info = m.call!;
+  final kind = info.video ? 'video' : 'voice';
+  if (info.missed) {
+    return m.from == Sender.them ? 'Missed $kind call' : 'Cancelled $kind call';
+  }
+  return info.video ? 'Video call' : 'Voice call';
+}
+
+/// Text shown in the conversation list for one message.
+String previewText(Message m) {
+  switch (m.kind) {
+    case MessageKind.text:
+      return m.text;
+    case MessageKind.image:
+      return '📷 Photo';
+    case MessageKind.audio:
+      return '🎤 ${formatDuration(m.audioDuration)}';
+    case MessageKind.location:
+      return '📍 Location';
+    case MessageKind.call:
+      return '${m.call!.video ? '📹' : '📞'} ${callTitle(m)}';
+  }
+}
+
+/// One-line preview for the conversation list.
+String preview(Conversation c, {int max = 42}) {
+  final m = c.last;
+  if (m == null) return 'No messages yet';
+  final text = (m.from == Sender.me && m.kind != MessageKind.call ? 'You: ' : '') + previewText(m);
+  return text.length > max ? '${text.substring(0, max - 1).trimRight()}…' : text;
+}
+
+
+
+================================================
+FILE: lib/core/scope.dart
+================================================
+import 'package:flutter/widgets.dart';
+
+import '../data/chat_store.dart';
+
+/// Exposes the [ChatStore] to the widget tree and rebuilds dependents on change.
+class ChatScope extends InheritedNotifier<ChatStore> {
+  const ChatScope({super.key, required ChatStore store, required super.child})
+      : super(notifier: store);
+
+  static ChatStore of(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<ChatScope>();
+    assert(scope != null, 'No ChatScope found above this context');
+    return scope!.notifier!;
+  }
+}
+
+
+
+================================================
+FILE: lib/core/theme.dart
+================================================
+import 'package:flutter/material.dart';
+
+/// WhatsApp-like teal green. Change it and the whole app follows.
+const brand = Color(0xFF128C7E);
+
+/// Color of the "read" double tick.
+const readTick = Color(0xFF53BDEB);
+
+ThemeData buildTheme(Brightness brightness) {
+  final scheme = ColorScheme.fromSeed(seedColor: brand, brightness: brightness);
+  return ThemeData(
+    colorScheme: scheme,
+    useMaterial3: true,
+    scaffoldBackgroundColor: scheme.surface,
+    appBarTheme: AppBarTheme(
+      backgroundColor: scheme.surface,
+      surfaceTintColor: Colors.transparent,
+    ),
+  );
+}
+
+
+
+================================================
+FILE: lib/core/widgets.dart
+================================================
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+
+import 'format.dart';
+
+class ChatAvatar extends StatelessWidget {
+  const ChatAvatar({super.key, required this.name, required this.color, this.radius = 22});
+
+  final String name;
+  final Color color;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor: color,
+      child: Text(
+        initials(name),
+        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: radius * 0.7),
+      ),
+    );
+  }
+}
+
+class CountBadge extends StatelessWidget {
+  const CountBadge(this.count, {super.key});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(10)),
+      child: Text(
+        '$count',
+        style: TextStyle(color: scheme.onPrimary, fontSize: 12, fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+}
+
+/// Three pulsing dots shown while the other person is "typing".
+class TypingDots extends StatefulWidget {
+  const TypingDots({super.key});
+
+  @override
+  State<TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<TypingDots> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < 3; i++)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Opacity(
+                  opacity: 0.3 + 0.7 * (0.5 + 0.5 * sin(2 * pi * (_controller.value + i * 0.2))),
+                  child: Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+
+
+================================================
+FILE: lib/data/chat_store.dart
+================================================
+import 'dart:async';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+
+import '../services/media_service.dart';
+import 'models.dart';
+import 'seed.dart';
+
+/// All app state: conversations, search, typing indicator, read receipts,
+/// voice message playback, call history and theme.
+///
+/// Plain [ChangeNotifier], no state management package. The clock, the delays
+/// and the random source can be injected so tests stay fast and predictable.
+class ChatStore extends ChangeNotifier {
+  ChatStore({
+    required this.media,
+    DateTime Function()? clock,
+    this.replyDelay = const Duration(milliseconds: 1400),
+    this.callConnectDelay = const Duration(seconds: 2),
+    bool demo = true,
+    Random? random,
+  })  : _clock = clock ?? DateTime.now,
+        _random = random ?? Random() {
+    if (demo) {
+      _conversations = seedConversations(_clock());
+      _activeId = _conversations.first.id;
+    }
+    _positionSub = media.positionStream.listen((p) {
+      if (_playingId != null) {
+        _position = p;
+        notifyListeners();
+      }
+    });
+    _completeSub = media.completeStream.listen((_) => _stopPlayback());
+  }
+
+  final MediaService media;
+  final DateTime Function() _clock;
+  final Random _random;
+
+  /// How long the other person takes to "type" a reply.
+  final Duration replyDelay;
+
+  /// How long a call rings before the other side "picks up".
+  final Duration callConnectDelay;
+
+  List<Conversation> _conversations = [];
+  String? _activeId;
+  String _query = '';
+  String? _typingId;
+  ThemeMode _themeMode = ThemeMode.system;
+  Timer? _deliveredTimer;
+  Timer? _replyTimer;
+  Timer? _demoPlayTimer;
+  String? _playingId;
+  Duration _position = Duration.zero;
+  StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<void>? _completeSub;
+
+  static final _epoch = DateTime.fromMillisecondsSinceEpoch(0);
+
+  List<Conversation> get conversations => List.unmodifiable(_conversations);
+  String get query => _query;
+  String? get activeId => _activeId;
+  ThemeMode get themeMode => _themeMode;
+  DateTime get now => _clock();
+
+  Conversation byId(String id) => _conversations.firstWhere((c) => c.id == id);
+
+  Conversation? get active => _activeId == null ? null : byId(_activeId!);
+
+  bool isTyping(String id) => _typingId == id;
+
+  int get totalUnread => _conversations.fold(0, (sum, c) => sum + c.unread);
+
+  /// Id of the voice message that is playing, if any.
+  String? get playingId => _playingId;
+
+  /// Playback position of the voice message that is playing.
+  Duration get position => _position;
+
+  /// Conversations that match the search, most recent first.
+  List<Conversation> get visible {
+    final q = _query.trim().toLowerCase();
+    final list = _conversations.where((c) {
+      if (q.isEmpty) return true;
+      return c.name.toLowerCase().contains(q) ||
+          c.messages.any((m) => m.kind == MessageKind.text && m.text.toLowerCase().contains(q));
+    }).toList();
+    list.sort((a, b) => (b.last?.at ?? _epoch).compareTo(a.last?.at ?? _epoch));
+    return list;
+  }
+
+  /// Every call, newest first. This is the data behind the Calls tab.
+  List<CallEntry> get callLog {
+    final entries = [
+      for (final c in _conversations)
+        for (final m in c.messages)
+          if (m.kind == MessageKind.call) CallEntry(c, m),
+    ];
+    entries.sort((a, b) => b.message.at.compareTo(a.message.at));
+    return entries;
+  }
+
+  void setQuery(String value) {
+    _query = value;
+    notifyListeners();
+  }
+
+  /// Opens a conversation and marks it as read.
+  void select(String id) {
+    _activeId = id;
+    _conversations = [
+      for (final c in _conversations) c.id == id ? c.copyWith(unread: 0) : c,
+    ];
+    notifyListeners();
+  }
+
+  // ---- Sending -------------------------------------------------------------
+
+  /// Sends a text message. Blank text is ignored.
+  void send(String id, String text) {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+    final at = _clock();
+    _post(id, Message(id: _nextId(id, at), from: Sender.me, at: at, text: clean));
+  }
+
+  void sendImage(String id, Uint8List bytes) {
+    final at = _clock();
+    _post(id, Message(id: _nextId(id, at), from: Sender.me, at: at, kind: MessageKind.image, imageBytes: bytes));
+  }
+
+  void sendAudio(String id, String path, Duration duration) {
+    final at = _clock();
+    _post(
+      id,
+      Message(id: _nextId(id, at), from: Sender.me, at: at, kind: MessageKind.audio, audioPath: path, audioDuration: duration),
+    );
+  }
+
+  void sendLocation(String id, double latitude, double longitude) {
+    final at = _clock();
+    _post(
+      id,
+      Message(id: _nextId(id, at), from: Sender.me, at: at, kind: MessageKind.location, latitude: latitude, longitude: longitude),
+    );
+  }
+
+  /// Adds an entry to the conversation and to the Calls tab.
+  void logCall(
+    String id, {
+    required bool video,
+    required Duration duration,
+    Sender from = Sender.me,
+    bool missed = false,
+  }) {
+    final at = _clock();
+    _append(
+      id,
+      Message(
+        id: _nextId(id, at),
+        from: from,
+        at: at,
+        kind: MessageKind.call,
+        call: CallInfo(video: video, duration: duration, missed: missed),
+      ),
+    );
+    notifyListeners();
+  }
+
+  String _nextId(String id, DateTime at) => '$id-${at.microsecondsSinceEpoch}-${byId(id).messages.length}';
+
+  /// Appends my message, then simulates delivery, "typing" and a reply.
+  void _post(String id, Message message) {
+    _append(id, message);
+    _typingId = id;
+    _deliveredTimer?.cancel();
+    _replyTimer?.cancel();
+    _deliveredTimer = Timer(replyDelay ~/ 3, () => _setDelivery(id, Delivery.delivered));
+    _replyTimer = Timer(replyDelay, () => _reply(id, message.kind));
+    notifyListeners();
+  }
+
+  void _setDelivery(String id, Delivery value) {
+    _conversations = [
+      for (final c in _conversations)
+        if (c.id == id)
+          c.copyWith(
+            messages: [
+              for (final m in c.messages)
+                m.from == Sender.me && m.kind != MessageKind.call && m.delivery.index < value.index
+                    ? m.copyWith(delivery: value)
+                    : m,
+            ],
+          )
+        else
+          c,
+    ];
+    notifyListeners();
+  }
+
+  void _reply(String id, MessageKind to) {
+    final at = _clock();
+    final text = switch (to) {
+      MessageKind.image => photoReply,
+      MessageKind.audio => voiceReply,
+      MessageKind.location => locationReply,
+      _ => autoReplies[_random.nextInt(autoReplies.length)],
+    };
+    _typingId = null;
+    _setDelivery(id, Delivery.read);
+    _append(id, Message(id: '$id-r-${at.microsecondsSinceEpoch}', from: Sender.them, at: at, text: text));
+    notifyListeners();
+  }
+
+  void _append(String id, Message message) {
+    _conversations = [
+      for (final c in _conversations)
+        c.id == id ? c.copyWith(messages: [...c.messages, message]) : c,
+    ];
+  }
+
+  // ---- Voice message playback ----------------------------------------------
+
+  /// Plays or stops a voice message. Demo messages (empty path) are simulated.
+  Future<void> togglePlay(Message m) async {
+    final path = m.audioPath;
+    if (path == null) return;
+    if (_playingId == m.id) {
+      final wasDemo = path.isEmpty;
+      _stopPlayback();
+      if (!wasDemo) await media.pause();
+      return;
+    }
+    _stopPlayback();
+    _playingId = m.id;
+    _position = Duration.zero;
+    notifyListeners();
+    if (path.isEmpty) {
+      _startDemoPlayback(m.audioDuration);
+    } else {
+      await media.play(path);
+    }
+  }
+
+  void _startDemoPlayback(Duration total) {
+    const step = Duration(milliseconds: 200);
+    _demoPlayTimer = Timer.periodic(step, (_) {
+      _position += step;
+      if (_position >= total) {
+        _stopPlayback();
+      } else {
+        notifyListeners();
+      }
+    });
+  }
+
+  void _stopPlayback() {
+    _demoPlayTimer?.cancel();
+    _demoPlayTimer = null;
+    _playingId = null;
+    _position = Duration.zero;
+    notifyListeners();
+  }
+
+  // ---- Theme ---------------------------------------------------------------
+
+  void toggleTheme(Brightness current) {
+    _themeMode = current == Brightness.dark ? ThemeMode.light : ThemeMode.dark;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _deliveredTimer?.cancel();
+    _replyTimer?.cancel();
+    _demoPlayTimer?.cancel();
+    unawaited(_positionSub?.cancel());
+    unawaited(_completeSub?.cancel());
+    media.dispose();
+    super.dispose();
+  }
+}
+
+
+
+================================================
+FILE: lib/data/models.dart
+================================================
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+
+enum Sender { me, them }
+
+enum MessageKind { text, image, audio, location, call }
+
+/// Ticks on my messages: one grey, two grey, two blue.
+enum Delivery { sent, delivered, read }
+
+@immutable
+class CallInfo {
+  const CallInfo({required this.video, required this.duration, this.missed = false});
+
+  final bool video;
+  final Duration duration;
+
+  /// True when nobody picked up (a missed incoming call or a cancelled outgoing one).
+  final bool missed;
+}
+
+@immutable
+class Message {
+  const Message({
+    required this.id,
+    required this.from,
+    required this.at,
+    this.kind = MessageKind.text,
+    this.text = '',
+    this.delivery = Delivery.sent,
+    this.imageBytes,
+    this.audioPath,
+    this.audioDuration = Duration.zero,
+    this.latitude,
+    this.longitude,
+    this.call,
+  });
+
+  final String id;
+  final Sender from;
+  final DateTime at;
+  final MessageKind kind;
+  final String text;
+  final Delivery delivery;
+
+  /// Image messages.
+  final Uint8List? imageBytes;
+
+  /// Voice messages: a file path (or a blob URL on the web). Empty means demo audio.
+  final String? audioPath;
+  final Duration audioDuration;
+
+  /// Location messages.
+  final double? latitude;
+  final double? longitude;
+
+  /// Call log entries.
+  final CallInfo? call;
+
+  Message copyWith({Delivery? delivery}) {
+    return Message(
+      id: id,
+      from: from,
+      at: at,
+      kind: kind,
+      text: text,
+      delivery: delivery ?? this.delivery,
+      imageBytes: imageBytes,
+      audioPath: audioPath,
+      audioDuration: audioDuration,
+      latitude: latitude,
+      longitude: longitude,
+      call: call,
+    );
+  }
+}
+
+@immutable
+class Conversation {
+  const Conversation({
+    required this.id,
+    required this.name,
+    required this.status,
+    required this.color,
+    this.unread = 0,
+    this.messages = const [],
+  });
+
+  final String id;
+  final String name;
+
+  /// Short status such as "online" or "last seen 1h ago".
+  final String status;
+  final Color color;
+  final int unread;
+  final List<Message> messages;
+
+  Message? get last => messages.isEmpty ? null : messages.last;
+
+  Conversation copyWith({int? unread, List<Message>? messages}) {
+    return Conversation(
+      id: id,
+      name: name,
+      status: status,
+      color: color,
+      unread: unread ?? this.unread,
+      messages: messages ?? this.messages,
+    );
+  }
+}
+
+/// One row of the Calls tab.
+@immutable
+class CallEntry {
+  const CallEntry(this.conversation, this.message);
+
+  final Conversation conversation;
+  final Message message;
+}
+
+
+
+================================================
+FILE: lib/data/seed.dart
+================================================
+import 'package:flutter/material.dart';
+
+import 'models.dart';
+
+/// Demo conversations built relative to [now], so "Today" and "Yesterday" always show.
+List<Conversation> seedConversations(DateTime now) {
+  Message m(String id, Sender from, String text, Duration ago) => Message(
+        id: id,
+        from: from,
+        text: text,
+        at: now.subtract(ago),
+        delivery: Delivery.read,
+      );
+  Message voice(String id, Sender from, Duration length, Duration ago) => Message(
+        id: id,
+        from: from,
+        kind: MessageKind.audio,
+        audioPath: '',
+        audioDuration: length,
+        at: now.subtract(ago),
+        delivery: Delivery.read,
+      );
+  Message call(String id, Sender from, Duration ago,
+          {required bool video, Duration length = Duration.zero, bool missed = false}) =>
+      Message(
+        id: id,
+        from: from,
+        kind: MessageKind.call,
+        call: CallInfo(video: video, duration: length, missed: missed),
+        at: now.subtract(ago),
+      );
+  Message place(String id, Sender from, Duration ago) => Message(
+        id: id,
+        from: from,
+        kind: MessageKind.location,
+        latitude: -23.55052,
+        longitude: -46.63331,
+        at: now.subtract(ago),
+        delivery: Delivery.read,
+      );
+  const them = Sender.them;
+  const me = Sender.me;
+
+  return [
+    Conversation(
+      id: 'ana',
+      name: 'Ana Souza',
+      status: 'online',
+      color: const Color(0xFF7C5CFF),
+      unread: 2,
+      messages: [
+        m('a1', them, 'Hi! Did you get a chance to look at the new designs?', const Duration(days: 2, hours: 3)),
+        m('a2', me, 'Yes, they look great. I left a few notes in the doc.', const Duration(days: 2, hours: 2)),
+        voice('a3', them, const Duration(seconds: 14), const Duration(days: 1, hours: 5)),
+        call('a4', them, const Duration(hours: 2), video: true, missed: true),
+        m('a5', them, 'Are we still on for the review at 3?', const Duration(minutes: 40)),
+        m('a6', them, 'I will bring the updated mockups.', const Duration(minutes: 38)),
+      ],
+    ),
+    Conversation(
+      id: 'team',
+      name: 'Design Team',
+      status: '5 members',
+      color: const Color(0xFF0EA5A4),
+      messages: [
+        m('t1', them, 'Reminder: sprint demo is tomorrow morning.', const Duration(days: 1, hours: 2)),
+        m('t2', me, 'I will have the prototype ready tonight.', const Duration(days: 1, hours: 1)),
+        m('t3', them, 'Awesome, see you all there.', const Duration(hours: 3)),
+      ],
+    ),
+    Conversation(
+      id: 'bruno',
+      name: 'Bruno Lima',
+      status: 'last seen 1h ago',
+      color: const Color(0xFFF59E0B),
+      unread: 1,
+      messages: [
+        call('b1', me, const Duration(days: 1, hours: 4), video: false, length: const Duration(minutes: 4, seconds: 12)),
+        m('b2', me, 'Lunch tomorrow?', const Duration(hours: 6)),
+        place('b3', them, const Duration(minutes: 95)),
+        m('b4', them, 'Sure! The new place on Main Street?', const Duration(minutes: 90)),
+      ],
+    ),
+    Conversation(
+      id: 'carla',
+      name: 'Carla Mendes',
+      status: 'online',
+      color: const Color(0xFFEC4899),
+      messages: [
+        m('c1', them, 'Thanks for sending the invoice.', const Duration(days: 3)),
+        m('c2', me, 'Anytime! Let me know if anything is missing.', const Duration(days: 2, hours: 23)),
+        call('c3', them, const Duration(days: 2), video: true, length: const Duration(minutes: 12, seconds: 40)),
+      ],
+    ),
+    Conversation(
+      id: 'diego',
+      name: 'Diego Alves',
+      status: 'last seen yesterday',
+      color: const Color(0xFF3B82F6),
+      messages: [
+        m('d1', them, 'Happy birthday! 🎉', const Duration(days: 5)),
+      ],
+    ),
+  ];
+}
+
+/// Short canned replies used by the demo to simulate the other person.
+const autoReplies = [
+  'Sounds good to me!',
+  'Thanks, I will take a look.',
+  'Got it. Talk soon!',
+  'Perfect, let us do that.',
+  'Great idea 👍',
+];
+
+const photoReply = 'Nice photo! 😍';
+const voiceReply = 'Got your voice message 👍';
+const locationReply = 'Thanks, I am on my way 🚗';
+
+
+
+================================================
+FILE: lib/features/bubbles.dart
+================================================
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+
+import '../core/format.dart';
+import '../core/scope.dart';
+import '../core/theme.dart';
+import '../data/models.dart';
+import 'image_viewer.dart';
+
+/// One chat bubble. Picks the right layout for text, photo, voice message,
+/// location or call entry.
+class MessageBubble extends StatelessWidget {
+  const MessageBubble({super.key, required this.message});
+
+  final Message message;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final mine = message.from == Sender.me;
+    final bg = mine ? scheme.primaryContainer : scheme.surfaceContainerHighest;
+    final fg = mine ? scheme.onPrimaryContainer : scheme.onSurface;
+    final maxWidth = min(460.0, MediaQuery.sizeOf(context).width * 0.75);
+    final isImage = message.kind == MessageKind.image;
+
+    return Align(
+      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        padding: isImage ? const EdgeInsets.all(4) : const EdgeInsets.fromLTRB(12, 8, 10, 6),
+        constraints: BoxConstraints(maxWidth: maxWidth),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(16),
+            topRight: const Radius.circular(16),
+            bottomLeft: Radius.circular(mine ? 16 : 4),
+            bottomRight: Radius.circular(mine ? 4 : 16),
+          ),
+        ),
+        child: switch (message.kind) {
+          MessageKind.text => _TextBody(message: message, fg: fg),
+          MessageKind.image => _ImageBody(message: message, maxWidth: maxWidth),
+          MessageKind.audio => _AudioBody(message: message, fg: fg),
+          MessageKind.location => _LocationBody(message: message, fg: fg),
+          MessageKind.call => _CallBody(message: message, fg: fg),
+        },
+      ),
+    );
+  }
+}
+
+/// Time and, on my messages, the delivery ticks.
+class _Meta extends StatelessWidget {
+  const _Meta({required this.message, required this.color});
+
+  final Message message;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final showTicks = message.from == Sender.me && message.kind != MessageKind.call;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(formatTime(message.at), style: TextStyle(color: color.withValues(alpha: 0.65), fontSize: 11)),
+        if (showTicks) ...[
+          const SizedBox(width: 3),
+          Icon(
+            message.delivery == Delivery.sent ? Icons.done : Icons.done_all,
+            key: Key('tick-${message.delivery.name}'),
+            size: 15,
+            color: message.delivery == Delivery.read ? readTick : color.withValues(alpha: 0.65),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _TextBody extends StatelessWidget {
+  const _TextBody({required this.message, required this.fg});
+
+  final Message message;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(message.text, style: TextStyle(color: fg, fontSize: 15, height: 1.3)),
+        const SizedBox(height: 2),
+        _Meta(message: message, color: fg),
+      ],
+    );
+  }
+}
+
+class _ImageBody extends StatelessWidget {
+  const _ImageBody({required this.message, required this.maxWidth});
+
+  final Message message;
+  final double maxWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final bytes = message.imageBytes;
+    if (bytes == null) return const SizedBox.shrink();
+    return GestureDetector(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => ImageViewer(bytes: bytes)),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Stack(
+          children: [
+            Image.memory(
+              bytes,
+              width: maxWidth,
+              height: maxWidth * 0.75,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+            ),
+            Positioned(
+              right: 6,
+              bottom: 4,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Colors.black45,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  child: _Meta(message: message, color: Colors.white),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AudioBody extends StatelessWidget {
+  const _AudioBody({required this.message, required this.fg});
+
+  final Message message;
+  final Color fg;
+
+  static const _bars = 28;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ChatScope.of(context);
+    final playing = store.playingId == message.id;
+    final total = message.audioDuration.inMilliseconds;
+    final progress = playing && total > 0 ? (store.position.inMilliseconds / total).clamp(0.0, 1.0) : 0.0;
+    final shown = playing ? store.position : message.audioDuration;
+
+    return SizedBox(
+      width: 240,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              IconButton(
+                key: Key('play-${message.id}'),
+                tooltip: playing ? 'Pause' : 'Play voice message',
+                onPressed: () => store.togglePlay(message),
+                icon: Icon(playing ? Icons.pause_circle_filled : Icons.play_circle_fill, size: 36, color: fg),
+              ),
+              Expanded(
+                child: SizedBox(
+                  height: 32,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      for (var i = 0; i < _bars; i++)
+                        Container(
+                          width: 3,
+                          height: 6 + ((message.id.hashCode.abs() * (i + 3) * 31) % 18).toDouble(),
+                          decoration: BoxDecoration(
+                            color: i / _bars < progress ? fg : fg.withValues(alpha: 0.35),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              const SizedBox(width: 12),
+              Text(formatDuration(shown), style: TextStyle(color: fg.withValues(alpha: 0.7), fontSize: 12)),
+              const Spacer(),
+              _Meta(message: message, color: fg),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LocationBody extends StatelessWidget {
+  const _LocationBody({required this.message, required this.fg});
+
+  final Message message;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final lat = message.latitude ?? 0;
+    final lng = message.longitude ?? 0;
+    return SizedBox(
+      width: 240,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              height: 110,
+              width: double.infinity,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  CustomPaint(
+                    size: const Size(double.infinity, 110),
+                    painter: _MapPainter(scheme.surfaceContainerLow, scheme.outlineVariant),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 24),
+                    child: Icon(Icons.location_on, color: Color(0xFFE53935), size: 40),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text('Shared location', style: TextStyle(color: fg, fontWeight: FontWeight.w700)),
+          Text(
+            '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
+            style: TextStyle(color: fg.withValues(alpha: 0.7), fontSize: 12),
+          ),
+          Align(alignment: Alignment.centerRight, child: _Meta(message: message, color: fg)),
+        ],
+      ),
+    );
+  }
+}
+
+/// A simple stand-in for a map tile (grid and one road). Swap it for a real map widget.
+class _MapPainter extends CustomPainter {
+  const _MapPainter(this.background, this.line);
+
+  final Color background;
+  final Color line;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = background);
+    final grid = Paint()
+      ..color = line
+      ..strokeWidth = 1.2
+      ..style = PaintingStyle.stroke;
+    for (var x = 0.0; x < size.width; x += 32) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
+    }
+    for (var y = 0.0; y < size.height; y += 32) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+    }
+    final road = Paint()
+      ..color = line.withValues(alpha: 0.9)
+      ..strokeWidth = 7
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    final path = Path()
+      ..moveTo(0, size.height * 0.7)
+      ..quadraticBezierTo(size.width * 0.45, size.height * 0.2, size.width, size.height * 0.55);
+    canvas.drawPath(path, road);
+  }
+
+  @override
+  bool shouldRepaint(_MapPainter oldDelegate) =>
+      oldDelegate.background != background || oldDelegate.line != line;
+}
+
+class _CallBody extends StatelessWidget {
+  const _CallBody({required this.message, required this.fg});
+
+  final Message message;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) {
+    final info = message.call!;
+    final missedByThem = info.missed && message.from == Sender.them;
+    final color = missedByThem ? const Color(0xFFE53935) : fg;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        CircleAvatar(
+          radius: 18,
+          backgroundColor: fg.withValues(alpha: 0.12),
+          child: Icon(info.video ? Icons.videocam : Icons.call, size: 20, color: color),
+        ),
+        const SizedBox(width: 10),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(callTitle(message), style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+            Text(
+              info.missed ? formatTime(message.at) : '${formatDuration(info.duration)} · ${formatTime(message.at)}',
+              style: TextStyle(color: fg.withValues(alpha: 0.65), fontSize: 12),
+            ),
+          ],
+        ),
+        const SizedBox(width: 8),
+      ],
+    );
+  }
+}
+
+
+
+================================================
+FILE: lib/features/call_screen.dart
+================================================
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../core/format.dart';
+import '../core/scope.dart';
+import '../core/widgets.dart';
+import '../data/chat_store.dart';
+
+/// Opens the call screen for a conversation.
+///
+/// This is a UI demo: the call "connects" after a short delay and runs a timer.
+/// To make real calls, plug a WebRTC or call SDK into [CallScreen] (see the README).
+Future<void> startCall(BuildContext context, String conversationId, {required bool video}) {
+  return Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      fullscreenDialog: true,
+      builder: (_) => CallScreen(conversationId: conversationId, video: video),
+    ),
+  );
+}
+
+enum _Phase { calling, connected }
+
+class CallScreen extends StatefulWidget {
+  const CallScreen({super.key, required this.conversationId, required this.video});
+
+  final String conversationId;
+  final bool video;
+
+  @override
+  State<CallScreen> createState() => _CallScreenState();
+}
+
+class _CallScreenState extends State<CallScreen> {
+  _Phase _phase = _Phase.calling;
+  Duration _elapsed = Duration.zero;
+  bool _muted = false;
+  bool _speaker = false;
+  bool _cameraOff = false;
+  bool _started = false;
+  bool _ended = false;
+  Timer? _connectTimer;
+  Timer? _tickTimer;
+  late ChatStore _store;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _store = ChatScope.of(context);
+    if (_started) return;
+    _started = true;
+    _connectTimer = Timer(_store.callConnectDelay, _connect);
+  }
+
+  void _connect() {
+    setState(() => _phase = _Phase.connected);
+    _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      setState(() => _elapsed += const Duration(seconds: 1));
+    });
+  }
+
+  void _end() {
+    if (_ended) return;
+    _ended = true;
+    _connectTimer?.cancel();
+    _tickTimer?.cancel();
+    _store.logCall(
+      widget.conversationId,
+      video: widget.video,
+      duration: _elapsed,
+      missed: _phase == _Phase.calling,
+    );
+    Navigator.of(context).pop();
+  }
+
+  @override
+  void dispose() {
+    _connectTimer?.cancel();
+    _tickTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _store.byId(widget.conversationId);
+    final status = _phase == _Phase.calling
+        ? (widget.video ? 'Video calling…' : 'Calling…')
+        : formatDuration(_elapsed);
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _end();
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFF0B141A),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color.alphaBlend(c.color.withValues(alpha: widget.video ? 0.55 : 0.35), const Color(0xFF0B141A)),
+                    const Color(0xFF0B141A),
+                  ],
+                ),
+              ),
+            ),
+            SafeArea(
+              child: Column(
+                children: [
+                  const SizedBox(height: 24),
+                  Text(
+                    c.name,
+                    style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(status, style: const TextStyle(color: Colors.white70, fontSize: 16)),
+                  Expanded(
+                    child: Center(
+                      child: ChatAvatar(name: c.name, color: c.color, radius: widget.video ? 72 : 80),
+                    ),
+                  ),
+                  _Controls(
+                    video: widget.video,
+                    muted: _muted,
+                    speaker: _speaker,
+                    cameraOff: _cameraOff,
+                    onMute: () => setState(() => _muted = !_muted),
+                    onSpeaker: () => setState(() => _speaker = !_speaker),
+                    onCamera: () => setState(() => _cameraOff = !_cameraOff),
+                    onEnd: _end,
+                  ),
+                  const SizedBox(height: 28),
+                ],
+              ),
+            ),
+            if (widget.video)
+              Positioned(
+                top: 0,
+                right: 16,
+                child: SafeArea(
+                  child: Container(
+                    key: const Key('self-view'),
+                    width: 104,
+                    height: 144,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1F2C34),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: Colors.white24),
+                    ),
+                    child: Icon(
+                      _cameraOff ? Icons.videocam_off_outlined : Icons.person_outline,
+                      color: Colors.white54,
+                      size: 40,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Controls extends StatelessWidget {
+  const _Controls({
+    required this.video,
+    required this.muted,
+    required this.speaker,
+    required this.cameraOff,
+    required this.onMute,
+    required this.onSpeaker,
+    required this.onCamera,
+    required this.onEnd,
+  });
+
+  final bool video;
+  final bool muted;
+  final bool speaker;
+  final bool cameraOff;
+  final VoidCallback onMute;
+  final VoidCallback onSpeaker;
+  final VoidCallback onCamera;
+  final VoidCallback onEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: [
+        _RoundButton(
+          tooltip: speaker ? 'Speaker off' : 'Speaker on',
+          icon: speaker ? Icons.volume_up : Icons.volume_down_outlined,
+          active: speaker,
+          onTap: onSpeaker,
+        ),
+        if (video)
+          _RoundButton(
+            tooltip: cameraOff ? 'Camera on' : 'Camera off',
+            icon: cameraOff ? Icons.videocam_off : Icons.videocam_outlined,
+            active: cameraOff,
+            onTap: onCamera,
+          ),
+        _RoundButton(
+          tooltip: muted ? 'Unmute' : 'Mute',
+          icon: muted ? Icons.mic_off : Icons.mic_none,
+          active: muted,
+          onTap: onMute,
+        ),
+        _RoundButton(
+          tooltip: 'End call',
+          icon: Icons.call_end,
+          background: const Color(0xFFE53935),
+          active: true,
+          onTap: onEnd,
+        ),
+      ],
+    );
+  }
+}
+
+class _RoundButton extends StatelessWidget {
+  const _RoundButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+    this.active = false,
+    this.background,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool active;
+  final Color? background;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = background ?? (active ? Colors.white : Colors.white12);
+    final fg = background != null || !active ? Colors.white : Colors.black87;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: bg,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(
+            width: 64,
+            height: 64,
+            child: Icon(icon, color: fg, size: 28),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+
+================================================
+FILE: lib/features/calls_tab.dart
+================================================
+import 'package:flutter/material.dart';
+
+import '../core/format.dart';
+import '../core/scope.dart';
+import '../core/widgets.dart';
+import '../data/models.dart';
+import 'call_screen.dart';
+
+/// Call history, newest first. The trailing button calls the person again.
+class CallsTab extends StatelessWidget {
+  const CallsTab({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ChatScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final calls = store.callLog;
+    if (calls.isEmpty) {
+      return Center(
+        child: Text('No calls yet.', style: TextStyle(color: scheme.onSurfaceVariant)),
+      );
+    }
+    final now = store.now;
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      itemCount: calls.length,
+      itemBuilder: (context, i) {
+        final entry = calls[i];
+        final m = entry.message;
+        final info = m.call!;
+        final missedIncoming = info.missed && m.from == Sender.them;
+        final c = entry.conversation;
+        return ListTile(
+          key: Key('call-${m.id}'),
+          leading: ChatAvatar(name: c.name, color: c.color),
+          title: Text(
+            c.name,
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: missedIncoming ? const Color(0xFFE53935) : null,
+            ),
+          ),
+          subtitle: Row(
+            children: [
+              Icon(
+                m.from == Sender.me ? Icons.call_made : Icons.call_received,
+                size: 14,
+                color: missedIncoming ? const Color(0xFFE53935) : scheme.primary,
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  '${callTitle(m)} · ${dayLabel(m.at, now)}, ${formatTime(m.at)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          trailing: IconButton(
+            tooltip: 'Call again',
+            icon: Icon(info.video ? Icons.videocam_outlined : Icons.call_outlined, color: scheme.primary),
+            onPressed: () => startCall(context, c.id, video: info.video),
+          ),
+        );
+      },
+    );
+  }
+}
+
+
+
+================================================
+FILE: lib/features/chat_pane.dart
+================================================
+import 'package:flutter/material.dart';
+
+import '../core/format.dart';
+import '../core/scope.dart';
+import '../core/widgets.dart';
+import 'bubbles.dart';
+import 'call_screen.dart';
+import 'composer.dart';
+
+/// Header, messages and composer for one conversation.
+class ChatPane extends StatefulWidget {
+  const ChatPane({super.key, required this.conversationId, this.showBack = false});
+
+  final String conversationId;
+  final bool showBack;
+
+  @override
+  State<ChatPane> createState() => _ChatPaneState();
+}
+
+class _ChatPaneState extends State<ChatPane> {
+  final _scroll = ScrollController();
+  String? _lastId;
+  int _lastCount = -1;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _scrollToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scroll.hasClients) return;
+      _scroll.animateTo(
+        _scroll.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ChatScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final c = store.byId(widget.conversationId);
+    final typing = store.isTyping(c.id);
+
+    final count = c.messages.length + (typing ? 1 : 0);
+    if (count != _lastCount || c.id != _lastId) {
+      _lastCount = count;
+      _lastId = c.id;
+      _scrollToEnd();
+    }
+
+    final groups = groupByDay(c.messages, store.now);
+
+    return Scaffold(
+      backgroundColor: scheme.surfaceContainerLow,
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        leading: widget.showBack ? const BackButton() : null,
+        titleSpacing: widget.showBack ? 0 : 16,
+        title: Row(
+          children: [
+            ChatAvatar(name: c.name, color: c.color, radius: 20),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                  Text(typing ? 'typing…' : c.status, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            key: const Key('video-call'),
+            tooltip: 'Video call',
+            onPressed: () => startCall(context, c.id, video: true),
+            icon: const Icon(Icons.videocam_outlined),
+          ),
+          IconButton(
+            key: const Key('voice-call'),
+            tooltip: 'Voice call',
+            onPressed: () => startCall(context, c.id, video: false),
+            icon: const Icon(Icons.call_outlined),
+          ),
+        ],
+        shape: Border(bottom: BorderSide(color: scheme.outlineVariant)),
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: ListView(
+              controller: _scroll,
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              children: [
+                for (final g in groups) ...[
+                  _DayChip(g.label),
+                  for (final m in g.messages) MessageBubble(message: m),
+                ],
+                if (typing) const _TypingBubble(),
+              ],
+            ),
+          ),
+          Composer(conversationId: c.id),
+        ],
+      ),
+    );
+  }
+}
+
+class _DayChip extends StatelessWidget {
+  const _DayChip(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+          decoration: BoxDecoration(
+            color: scheme.surface,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: scheme.outlineVariant),
+          ),
+          child: Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant)),
+        ),
+      ),
+    );
+  }
+}
+
+class _TypingBubble extends StatelessWidget {
+  const _TypingBubble();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        key: const Key('typing'),
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(18),
+            topRight: Radius.circular(18),
+            bottomRight: Radius.circular(18),
+            bottomLeft: Radius.circular(6),
+          ),
+        ),
+        child: const TypingDots(),
+      ),
+    );
+  }
+}
+
+
+
+================================================
+FILE: lib/features/composer.dart
+================================================
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../core/format.dart';
+import '../core/scope.dart';
+import '../services/media_service.dart';
+
+/// Message bar: attach (gallery, camera, location), text field, and a mic
+/// button that turns into send when there is text. Hold-free voice recording:
+/// tap the mic, then tap send (or the bin to cancel).
+class Composer extends StatefulWidget {
+  const Composer({super.key, required this.conversationId});
+
+  final String conversationId;
+
+  @override
+  State<Composer> createState() => _ComposerState();
+}
+
+class _ComposerState extends State<Composer> {
+  final _controller = TextEditingController();
+  Timer? _ticker;
+  bool _recording = false;
+  Duration _elapsed = Duration.zero;
+
+  /// Recordings shorter than this are treated as accidental taps.
+  static const minRecording = Duration(milliseconds: 500);
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final text = _controller.text;
+    if (text.trim().isEmpty) return;
+    ChatScope.of(context).send(widget.conversationId, text);
+    _controller.clear();
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _pick(ImageOrigin origin) async {
+    final store = ChatScope.of(context);
+    final bytes = await store.media.pickImage(origin);
+    if (bytes != null) store.sendImage(widget.conversationId, bytes);
+  }
+
+  Future<void> _shareLocation() async {
+    final store = ChatScope.of(context);
+    final point = await store.media.currentLocation();
+    if (!mounted) return;
+    if (point == null) {
+      _toast('Location is turned off or not allowed.');
+      return;
+    }
+    store.sendLocation(widget.conversationId, point.latitude, point.longitude);
+  }
+
+  void _openAttachMenu() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) {
+        Widget option(Key key, IconData icon, String label, Color color, VoidCallback onTap) {
+          return InkWell(
+            key: key,
+            borderRadius: BorderRadius.circular(16),
+            onTap: () {
+              Navigator.of(sheet).pop();
+              onTap();
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircleAvatar(radius: 28, backgroundColor: color, child: Icon(icon, color: Colors.white)),
+                  const SizedBox(height: 8),
+                  Text(label),
+                ],
+              ),
+            ),
+          );
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                option(const Key('attach-gallery'), Icons.photo_library, 'Gallery', const Color(0xFF7C5CFF),
+                    () => _pick(ImageOrigin.gallery)),
+                option(const Key('attach-camera'), Icons.photo_camera, 'Camera', const Color(0xFFEC4899),
+                    () => _pick(ImageOrigin.camera)),
+                option(const Key('attach-location'), Icons.location_on, 'Location', const Color(0xFF0EA5A4), _shareLocation),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _startRecording() async {
+    final store = ChatScope.of(context);
+    final ok = await store.media.startRecording();
+    if (!mounted) return;
+    if (!ok) {
+      _toast('Microphone permission is needed to record.');
+      return;
+    }
+    setState(() {
+      _recording = true;
+      _elapsed = Duration.zero;
+    });
+    _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      setState(() => _elapsed += const Duration(milliseconds: 250));
+    });
+  }
+
+  Future<void> _finishRecording({required bool send}) async {
+    final store = ChatScope.of(context);
+    final id = widget.conversationId;
+    final length = _elapsed;
+    _ticker?.cancel();
+    setState(() => _recording = false);
+    if (!send || length < minRecording) {
+      await store.media.cancelRecording();
+      return;
+    }
+    final path = await store.media.stopRecording();
+    if (path != null) store.sendAudio(id, path, length);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surface,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+          child: _recording ? _recordingBar(scheme) : _typingBar(scheme),
+        ),
+      ),
+    );
+  }
+
+  Widget _typingBar(ColorScheme scheme) {
+    return Row(
+      children: [
+        IconButton(
+          key: const Key('attach'),
+          tooltip: 'Attach',
+          onPressed: _openAttachMenu,
+          icon: const Icon(Icons.add_circle_outline),
+        ),
+        Expanded(
+          child: TextField(
+            key: const Key('composer'),
+            controller: _controller,
+            minLines: 1,
+            maxLines: 4,
+            textInputAction: TextInputAction.send,
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+              hintText: 'Message',
+              filled: true,
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _controller,
+          builder: (context, value, _) {
+            final hasText = value.text.trim().isNotEmpty;
+            return IconButton.filled(
+              key: Key(hasText ? 'send' : 'mic'),
+              tooltip: hasText ? 'Send message' : 'Record voice message',
+              onPressed: hasText ? _submit : _startRecording,
+              icon: Icon(hasText ? Icons.send_rounded : Icons.mic),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _recordingBar(ColorScheme scheme) {
+    return Row(
+      key: const Key('recording'),
+      children: [
+        IconButton(
+          key: const Key('cancel-recording'),
+          tooltip: 'Discard recording',
+          onPressed: () => _finishRecording(send: false),
+          icon: Icon(Icons.delete_outline, color: scheme.error),
+        ),
+        const Icon(Icons.fiber_manual_record, color: Color(0xFFE53935), size: 14),
+        const SizedBox(width: 8),
+        Text(formatDuration(_elapsed), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+        const Spacer(),
+        Text('Recording…', style: TextStyle(color: scheme.onSurfaceVariant)),
+        const SizedBox(width: 12),
+        IconButton.filled(
+          key: const Key('send-recording'),
+          tooltip: 'Send voice message',
+          onPressed: () => _finishRecording(send: true),
+          icon: const Icon(Icons.send_rounded),
+        ),
+      ],
+    );
+  }
+}
+
+
+
+================================================
+FILE: lib/features/conversations_pane.dart
+================================================
+import 'package:flutter/material.dart';
+
+import '../core/format.dart';
+import '../core/scope.dart';
+import '../core/widgets.dart';
+import '../data/models.dart';
+import 'calls_tab.dart';
+
+/// Header, search field and the list of conversations.
+class ConversationsPane extends StatelessWidget {
+  const ConversationsPane({super.key, required this.onOpen, this.highlightActive = false});
+
+  final void Function(String id) onOpen;
+
+  /// Highlights the open conversation (used on wide screens with two panes).
+  final bool highlightActive;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ChatScope.of(context);
+    final theme = Theme.of(context);
+    final list = store.visible;
+    final unread = store.totalUnread;
+
+    return SafeArea(
+      child: DefaultTabController(
+        length: 2,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 8, 0),
+              child: Row(
+                children: [
+                  Text('Chatly', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+                  if (unread > 0) ...[const SizedBox(width: 10), CountBadge(unread)],
+                  const Spacer(),
+                  IconButton(
+                    tooltip: theme.brightness == Brightness.dark ? 'Switch to light theme' : 'Switch to dark theme',
+                    onPressed: () => store.toggleTheme(theme.brightness),
+                    icon: Icon(theme.brightness == Brightness.dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+                  ),
+                ],
+              ),
+            ),
+            const TabBar(
+              tabs: [
+                Tab(key: Key('tab-chats'), text: 'Chats'),
+                Tab(key: Key('tab-calls'), text: 'Calls'),
+              ],
+            ),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                        child: TextField(
+                          key: const Key('search'),
+                          onChanged: store.setQuery,
+                          decoration: InputDecoration(
+                            hintText: 'Search chats',
+                            prefixIcon: const Icon(Icons.search_rounded),
+                            filled: true,
+                            isDense: true,
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: list.isEmpty
+                            ? Center(
+                                child: Text('No chats match your search.', style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
+                              )
+                            : ListView.builder(
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                                itemCount: list.length,
+                                itemBuilder: (context, i) => _ConversationTile(
+                                  conversation: list[i],
+                                  selected: highlightActive && list[i].id == store.activeId,
+                                  onTap: () => onOpen(list[i].id),
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
+                  const CallsTab(),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ConversationTile extends StatelessWidget {
+  const _ConversationTile({required this.conversation, required this.selected, required this.onTap});
+
+  final Conversation conversation;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final last = conversation.last;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Material(
+        color: selected ? scheme.primary.withValues(alpha: 0.14) : Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Row(
+              children: [
+                ChatAvatar(name: conversation.name, color: conversation.color),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              conversation.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                            ),
+                          ),
+                          if (last != null)
+                            Text(formatTime(last.at), style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              preview(conversation),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: scheme.onSurfaceVariant),
+                            ),
+                          ),
+                          if (conversation.unread > 0) ...[const SizedBox(width: 8), CountBadge(conversation.unread)],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+
+================================================
+FILE: lib/features/home_shell.dart
+================================================
+import 'package:flutter/material.dart';
+
+import '../core/scope.dart';
+import 'chat_pane.dart';
+import 'conversations_pane.dart';
+
+/// Two panes on wide screens (tablet, desktop, web). List then thread on phones.
+class HomeShell extends StatelessWidget {
+  const HomeShell({super.key});
+
+  static const wideBreakpoint = 760.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ChatScope.of(context);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= wideBreakpoint) {
+          final active = store.active;
+          return Scaffold(
+            body: Row(
+              children: [
+                SizedBox(
+                  width: 340,
+                  child: ConversationsPane(onOpen: store.select, highlightActive: true),
+                ),
+                const VerticalDivider(width: 1),
+                Expanded(
+                  child: active == null
+                      ? const Center(child: Text('Select a conversation'))
+                      : ChatPane(key: ValueKey(active.id), conversationId: active.id),
+                ),
+              ],
+            ),
+          );
+        }
+        return Scaffold(
+          body: ConversationsPane(
+            onOpen: (id) {
+              store.select(id);
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => ChatPane(conversationId: id, showBack: true)),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+
+
+================================================
+FILE: lib/features/image_viewer.dart
+================================================
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+
+/// Full screen photo with pinch to zoom.
+class ImageViewer extends StatelessWidget {
+  const ImageViewer({super.key, required this.bytes});
+
+  final Uint8List bytes;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        elevation: 0,
+      ),
+      body: Center(
+        child: InteractiveViewer(
+          maxScale: 5,
+          child: Image.memory(bytes, fit: BoxFit.contain),
+        ),
+      ),
+    );
+  }
+}
+
+
+
+================================================
+FILE: lib/services/device_media_service.dart
+================================================
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
+
+import 'media_service.dart';
+
+/// Real implementation on top of image_picker, record, audioplayers and geolocator.
+class DeviceMediaService implements MediaService {
+  final _picker = ImagePicker();
+  final _recorder = AudioRecorder();
+  final _player = AudioPlayer();
+
+  @override
+  Future<Uint8List?> pickImage(ImageOrigin origin) async {
+    final file = await _picker.pickImage(
+      source: origin == ImageOrigin.camera ? ImageSource.camera : ImageSource.gallery,
+      maxWidth: 1600,
+      imageQuality: 85,
+    );
+    if (file == null) return null;
+    return file.readAsBytes();
+  }
+
+  @override
+  Future<bool> startRecording() async {
+    if (!await _recorder.hasPermission()) return false;
+    var path = '';
+    if (!kIsWeb) {
+      final dir = await getTemporaryDirectory();
+      path = '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+    }
+    await _recorder.start(const RecordConfig(), path: path);
+    return true;
+  }
+
+  @override
+  Future<String?> stopRecording() => _recorder.stop();
+
+  @override
+  Future<void> cancelRecording() => _recorder.cancel();
+
+  @override
+  Future<GeoPoint?> currentLocation() async {
+    if (!await Geolocator.isLocationServiceEnabled()) return null;
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever) {
+      return null;
+    }
+    final p = await Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+    );
+    return GeoPoint(p.latitude, p.longitude);
+  }
+
+  @override
+  Future<void> play(String source) async {
+    await _player.stop();
+    await _player.play(kIsWeb ? UrlSource(source) : DeviceFileSource(source));
+  }
+
+  @override
+  Future<void> pause() => _player.pause();
+
+  @override
+  Stream<Duration> get positionStream => _player.onPositionChanged;
+
+  @override
+  Stream<void> get completeStream => _player.onPlayerComplete;
+
+  @override
+  void dispose() {
+    unawaited(_recorder.dispose());
+    unawaited(_player.dispose());
+  }
+}
+
+
+
+================================================
+FILE: lib/services/media_service.dart
+================================================
+import 'dart:typed_data';
+
+enum ImageOrigin { gallery, camera }
+
+class GeoPoint {
+  const GeoPoint(this.latitude, this.longitude);
+
+  final double latitude;
+  final double longitude;
+}
+
+/// Everything the chat needs from the device: camera, gallery, microphone,
+/// audio playback and GPS. The app uses [DeviceMediaService]; tests use a fake.
+abstract class MediaService {
+  /// Picks a photo. Returns null when the user cancels.
+  Future<Uint8List?> pickImage(ImageOrigin origin);
+
+  /// Starts recording a voice message. Returns false without microphone permission.
+  Future<bool> startRecording();
+
+  /// Stops and returns the recorded file path (or blob URL on the web).
+  Future<String?> stopRecording();
+
+  Future<void> cancelRecording();
+
+  /// Current position, or null when location is off or denied.
+  Future<GeoPoint?> currentLocation();
+
+  Future<void> play(String source);
+
+  Future<void> pause();
+
+  Stream<Duration> get positionStream;
+
+  Stream<void> get completeStream;
+
+  void dispose();
+}
+
+
+
+================================================
+FILE: test/chat_test.dart
+================================================
+import 'package:chatly_chat/core/format.dart';
+import 'package:chatly_chat/data/chat_store.dart';
+import 'package:chatly_chat/data/models.dart';
+import 'package:chatly_chat/main.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fakes.dart';
+
+final _now = DateTime(2026, 11, 24, 15);
+
+ChatStore _store({Duration delay = Duration.zero, FakeMediaService? media}) => ChatStore(
+      media: media ?? FakeMediaService(),
+      clock: () => _now,
+      replyDelay: delay,
+      callConnectDelay: const Duration(milliseconds: 100),
+    );
+
+void main() {
+  group('format helpers', () {
+    test('initials', () {
+      expect(initials('ana souza'), 'AS');
+      expect(initials('Madonna'), 'M');
+    });
+
+    test('formatTime pads with zeros', () {
+      expect(formatTime(DateTime(2026, 1, 1, 9, 5)), '09:05');
+    });
+
+    test('formatDuration', () {
+      expect(formatDuration(const Duration(seconds: 75)), '1:15');
+      expect(formatDuration(Duration.zero), '0:00');
+    });
+
+    test('call titles and previews', () {
+      Message call(Sender from, {bool video = false, bool missed = false}) => Message(
+            id: 'x',
+            from: from,
+            at: _now,
+            kind: MessageKind.call,
+            call: CallInfo(video: video, duration: Duration.zero, missed: missed),
+          );
+      expect(callTitle(call(Sender.them, video: true, missed: true)), 'Missed video call');
+      expect(callTitle(call(Sender.me, missed: true)), 'Cancelled voice call');
+      expect(callTitle(call(Sender.me)), 'Voice call');
+      expect(previewText(call(Sender.me, video: true)), '📹 Video call');
+      final audio = Message(
+        id: 'y',
+        from: Sender.me,
+        at: _now,
+        kind: MessageKind.audio,
+        audioDuration: const Duration(seconds: 7),
+      );
+      expect(previewText(audio), '🎤 0:07');
+    });
+
+    test('dayLabel and groupByDay', () {
+      final now = DateTime(2026, 11, 22, 15);
+      Message msg(String id, DateTime at) => Message(id: id, from: Sender.them, text: id, at: at);
+      final groups = groupByDay([
+        msg('a', DateTime(2026, 11, 20, 10)),
+        msg('b', DateTime(2026, 11, 21, 9)),
+        msg('c', DateTime(2026, 11, 21, 18)),
+        msg('d', DateTime(2026, 11, 22, 8)),
+      ], now);
+      expect(groups.map((g) => g.label).toList(), ['Nov 20', 'Yesterday', 'Today']);
+      expect(groups[1].messages.length, 2);
+    });
+  });
+
+  group('ChatStore', () {
+    test('seeds demo conversations and counts unread', () {
+      final store = _store();
+      expect(store.conversations.length, 5);
+      expect(store.totalUnread, 3);
+      store.dispose();
+    });
+
+    test('filters by name or message text', () {
+      final store = _store();
+      store.setQuery('bruno');
+      expect(store.visible.map((c) => c.id), ['bruno']);
+      store.setQuery('INVOICE');
+      expect(store.visible.map((c) => c.id), ['carla']);
+      store.setQuery('zzz');
+      expect(store.visible, isEmpty);
+      store.dispose();
+    });
+
+    test('sorts by most recent message', () {
+      final store = _store();
+      expect(store.visible.first.id, 'ana');
+      expect(store.visible.last.id, 'diego');
+      store.dispose();
+    });
+
+    test('select marks a conversation as read', () {
+      final store = _store();
+      store.select('ana');
+      expect(store.byId('ana').unread, 0);
+      expect(store.totalUnread, 1);
+      store.dispose();
+    });
+
+    test('send trims text, ignores blanks and then receives a reply', () async {
+      final store = _store();
+      final before = store.byId('bruno').messages.length;
+      store.send('bruno', '   ');
+      expect(store.byId('bruno').messages.length, before);
+
+      store.send('bruno', '  Sure!  ');
+      expect(store.byId('bruno').messages.length, before + 1);
+      expect(store.byId('bruno').last?.text, 'Sure!');
+      expect(store.isTyping('bruno'), isTrue);
+
+      await Future<void>.delayed(Duration.zero);
+      expect(store.isTyping('bruno'), isFalse);
+      expect(store.byId('bruno').messages.length, before + 2);
+      expect(store.byId('bruno').last?.from, Sender.them);
+      store.dispose();
+    });
+
+    test('toggleTheme switches between dark and light', () {
+      final store = _store();
+      store.toggleTheme(Brightness.light);
+      expect(store.themeMode, ThemeMode.dark);
+      store.toggleTheme(Brightness.dark);
+      expect(store.themeMode, ThemeMode.light);
+      store.dispose();
+    });
+  });
+
+  group('UI', () {
+    testWidgets('wide layout shows both panes and a typing reply', (tester) async {
+      final store = _store(delay: const Duration(milliseconds: 100));
+      addTearDown(store.dispose);
+      await tester.pumpWidget(ChatlyApp(store: store));
+
+      expect(find.text('Chatly'), findsOneWidget);
+      await tester.tap(find.text('Bruno Lima').first);
+      await tester.pump();
+
+      await tester.enterText(find.byKey(const Key('composer')), 'Hello!');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('send')));
+      await tester.pump();
+
+      expect(find.text('Hello!'), findsOneWidget);
+      expect(find.byKey(const Key('typing')), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.byKey(const Key('typing')), findsNothing);
+    });
+
+    testWidgets('narrow layout opens the chat on a new screen', (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final store = _store();
+      addTearDown(store.dispose);
+      await tester.pumpWidget(ChatlyApp(store: store));
+
+      expect(find.byKey(const Key('composer')), findsNothing);
+      await tester.tap(find.text('Carla Mendes'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('composer')), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('composer')), findsNothing);
+    });
+  });
+
+  group('WhatsApp-style features', () {
+    test('photo, voice and location messages get matching replies', () async {
+      final store = _store();
+      store.sendImage('bruno', tinyPng);
+      expect(store.byId('bruno').last?.kind, MessageKind.image);
+      await Future<void>.delayed(Duration.zero);
+      expect(store.byId('bruno').last?.text, 'Nice photo! 😍');
+
+      store.sendAudio('bruno', '/tmp/a.m4a', const Duration(seconds: 3));
+      expect(store.byId('bruno').last?.kind, MessageKind.audio);
+      await Future<void>.delayed(Duration.zero);
+      expect(store.byId('bruno').last?.text, 'Got your voice message 👍');
+
+      store.sendLocation('bruno', -23.5, -46.6);
+      final shared = store.byId('bruno').last!;
+      expect(shared.kind, MessageKind.location);
+      expect(shared.latitude, -23.5);
+      await Future<void>.delayed(Duration.zero);
+      expect(store.byId('bruno').last?.text, 'Thanks, I am on my way 🚗');
+      store.dispose();
+    });
+
+    test('ticks go sent, then delivered, then read', () async {
+      final store = _store(delay: const Duration(milliseconds: 30));
+      store.send('carla', 'hi');
+      Delivery mine() => store.byId('carla').messages.lastWhere((m) => m.from == Sender.me).delivery;
+      expect(mine(), Delivery.sent);
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+      expect(mine(), Delivery.delivered);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(mine(), Delivery.read);
+      store.dispose();
+    });
+
+    test('logCall feeds the call log, newest first', () {
+      final store = _store();
+      final before = store.callLog.length;
+      store.logCall('diego', video: true, duration: const Duration(seconds: 42));
+      expect(store.callLog.length, before + 1);
+      final first = store.callLog.first;
+      expect(first.conversation.id, 'diego');
+      expect(first.message.call?.video, isTrue);
+      expect(first.message.call?.missed, isFalse);
+      store.dispose();
+    });
+
+    test('demo voice message plays and stops', () async {
+      final store = _store();
+      final voice = store.byId('ana').messages.firstWhere((m) => m.kind == MessageKind.audio);
+      await store.togglePlay(voice);
+      expect(store.playingId, voice.id);
+      await store.togglePlay(voice);
+      expect(store.playingId, isNull);
+      store.dispose();
+    });
+
+    test('recorded voice message uses the media service and stops when finished', () async {
+      final media = FakeMediaService();
+      final store = _store(media: media);
+      store.sendAudio('diego', '/tmp/a.m4a', const Duration(seconds: 3));
+      final msg = store.byId('diego').messages.firstWhere((m) => m.audioPath == '/tmp/a.m4a');
+      await store.togglePlay(msg);
+      expect(media.played, '/tmp/a.m4a');
+      expect(store.playingId, msg.id);
+      media.finishPlayback();
+      await Future<void>.delayed(Duration.zero);
+      expect(store.playingId, isNull);
+      await Future<void>.delayed(Duration.zero);
+      store.dispose();
+      expect(media.disposed, isTrue);
+    });
+  });
+
+  group('WhatsApp-style UI', () {
+    testWidgets('calls tab lists the seeded calls', (tester) async {
+      final store = _store();
+      addTearDown(store.dispose);
+      await tester.pumpWidget(ChatlyApp(store: store));
+      await tester.tap(find.byKey(const Key('tab-calls')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Missed video call'), findsOneWidget);
+      expect(find.byTooltip('Call again'), findsNWidgets(store.callLog.length));
+    });
+
+    testWidgets('voice call connects, counts time and is logged when ended', (tester) async {
+      final store = _store();
+      addTearDown(store.dispose);
+      await tester.pumpWidget(ChatlyApp(store: store));
+
+      final before = store.callLog.length;
+      await tester.tap(find.byKey(const Key('voice-call')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Calling…'), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('0:01'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('End call'));
+      await tester.pumpAndSettle();
+      expect(store.callLog.length, before + 1);
+      expect(store.callLog.first.message.call?.missed, isFalse);
+      expect(store.callLog.first.message.call?.video, isFalse);
+    });
+
+    testWidgets('ending a call before it connects logs a cancelled call', (tester) async {
+      final store = _store();
+      addTearDown(store.dispose);
+      await tester.pumpWidget(ChatlyApp(store: store));
+
+      await tester.tap(find.byKey(const Key('video-call')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byKey(const Key('self-view')), findsOneWidget);
+      await tester.tap(find.byTooltip('End call'));
+      await tester.pumpAndSettle();
+      final entry = store.callLog.first.message;
+      expect(entry.call?.missed, isTrue);
+      expect(entry.call?.video, isTrue);
+    });
+
+    testWidgets('records and sends a voice message', (tester) async {
+      final media = FakeMediaService();
+      final store = _store(media: media, delay: const Duration(milliseconds: 100));
+      addTearDown(store.dispose);
+      await tester.pumpWidget(ChatlyApp(store: store));
+
+      await tester.tap(find.byKey(const Key('mic')));
+      await tester.pump();
+      expect(find.byKey(const Key('recording')), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.byKey(const Key('send-recording')));
+      await tester.pump();
+      await tester.pump();
+
+      final last = store.active!.last!;
+      expect(last.kind, MessageKind.audio);
+      expect(last.audioPath, media.recordingPath);
+      expect(find.byKey(const Key('recording')), findsNothing);
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+
+    testWidgets('a very short recording is discarded', (tester) async {
+      final media = FakeMediaService();
+      final store = _store(media: media);
+      addTearDown(store.dispose);
+      await tester.pumpWidget(ChatlyApp(store: store));
+
+      final before = store.active!.messages.length;
+      await tester.tap(find.byKey(const Key('mic')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('send-recording')));
+      await tester.pump();
+      await tester.pump();
+
+      expect(media.recordingsCancelled, 1);
+      expect(store.active!.messages.length, before);
+    });
+
+    testWidgets('attach menu shares the location', (tester) async {
+      final store = _store(delay: const Duration(milliseconds: 100));
+      addTearDown(store.dispose);
+      await tester.pumpWidget(ChatlyApp(store: store));
+
+      await tester.tap(find.byKey(const Key('attach')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('attach-location')));
+      await tester.pumpAndSettle(const Duration(milliseconds: 50));
+      await tester.pump();
+
+      expect(store.active!.messages.any((m) => m.kind == MessageKind.location && m.from == Sender.me), isTrue);
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+  });
+}
+
+
+
+================================================
+FILE: test/fakes.dart
+================================================
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:chatly_chat/services/media_service.dart';
+
+/// 1x1 transparent PNG.
+final tinyPng = Uint8List.fromList(const [
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+  0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xFF, 0xFF, 0x3F,
+  0x00, 0x05, 0xFE, 0x02, 0xFE, 0xA7, 0x35, 0x81, 0x84, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+  0x44, 0xAE, 0x42, 0x60, 0x82,
+]);
+
+/// In-memory [MediaService] so tests never touch a camera, microphone or GPS.
+class FakeMediaService implements MediaService {
+  Uint8List? image = tinyPng;
+  GeoPoint? location = const GeoPoint(-23.55052, -46.63331);
+  bool micAllowed = true;
+  String recordingPath = '/tmp/voice_test.m4a';
+
+  int recordingsStarted = 0;
+  int recordingsCancelled = 0;
+  String? played;
+  int pauses = 0;
+  bool disposed = false;
+
+  final _position = StreamController<Duration>.broadcast();
+  final _complete = StreamController<void>.broadcast();
+
+  void finishPlayback() => _complete.add(null);
+
+  @override
+  Future<Uint8List?> pickImage(ImageOrigin origin) async => image;
+
+  @override
+  Future<bool> startRecording() async {
+    if (!micAllowed) return false;
+    recordingsStarted++;
+    return true;
+  }
+
+  @override
+  Future<String?> stopRecording() async => recordingPath;
+
+  @override
+  Future<void> cancelRecording() async => recordingsCancelled++;
+
+  @override
+  Future<GeoPoint?> currentLocation() async => location;
+
+  @override
+  Future<void> play(String source) async => played = source;
+
+  @override
+  Future<void> pause() async => pauses++;
+
+  @override
+  Stream<Duration> get positionStream => _position.stream;
+
+  @override
+  Stream<void> get completeStream => _complete.stream;
+
+  @override
+  void dispose() {
+    disposed = true;
+    unawaited(_position.close());
+    unawaited(_complete.close());
+  }
+}
+
+
+
+================================================
+FILE: .github/workflows/pages.yml
+================================================
+name: Deploy demo
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # O repositório guarda só lib/, test/ e pubspec.yaml; isto gera a pasta web/
+      - run: flutter create . --platforms=web
+      - run: flutter pub get
+      - run: flutter build web --release --base-href "/flutter-chat-ui/"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+

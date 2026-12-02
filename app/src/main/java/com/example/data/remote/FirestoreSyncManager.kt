@@ -7,6 +7,7 @@ import com.example.data.local.DirectInquiryDao
 import com.example.data.local.MarriageListingDao
 import com.example.data.local.MatchmakerDao
 import com.example.data.local.MessagingDao
+import com.example.data.model.ChatMessageCodec
 import com.example.data.model.ChatMessageEntity
 import com.example.data.model.ConversationEntity
 import com.example.data.model.DEFAULT_DYNAMIC_APP_NAME
@@ -63,6 +64,7 @@ object FirestoreSyncManager {
 
     private const val KEY_DYNAMIC_APP_NAME = "dynamic_app_name"
     private const val KEY_ACTIVE_LAUNCHER_ALIAS = "active_launcher_alias"
+    private const val KEY_REMOTE_CONFIG_JSON = "app_remote_config_json"
     private const val KEY_BACKUP_CONVERSATIONS_JSON = "backup_conversations_json"
     private const val KEY_BACKUP_MESSAGES_JSON = "backup_messages_json"
     private const val TARGET_PROJECT_ID = "aistudioarabmatchmakerzwjapp"
@@ -77,6 +79,7 @@ object FirestoreSyncManager {
     private var conversationsSecondaryListener: ListenerRegistration? = null
     private var activeMessagesTopListener: ListenerRegistration? = null
     private var activeMessagesSubListener: ListenerRegistration? = null
+    private var activeConversationTypingListener: ListenerRegistration? = null
 
     private val _cloudStatus = MutableStateFlow(CloudStatus.INITIALIZING)
     val cloudStatus: StateFlow<CloudStatus> = _cloudStatus.asStateFlow()
@@ -86,6 +89,9 @@ object FirestoreSyncManager {
 
     private val _appName = MutableStateFlow(DEFAULT_DYNAMIC_APP_NAME)
     val appName: StateFlow<String> = _appName.asStateFlow()
+
+    private val _appRemoteConfig = MutableStateFlow(com.example.data.model.AppRemoteConfig())
+    val appRemoteConfig: StateFlow<com.example.data.model.AppRemoteConfig> = _appRemoteConfig.asStateFlow()
 
     private val _activeLauncherAlias = MutableStateFlow(LauncherAliasOption.KHATABA_MISYAR)
     val activeLauncherAlias: StateFlow<LauncherAliasOption> = _activeLauncherAlias.asStateFlow()
@@ -103,10 +109,17 @@ object FirestoreSyncManager {
         appContext = context.applicationContext
         prefs = context.applicationContext.getSharedPreferences("firestore_sync_prefs", Context.MODE_PRIVATE)
 
-        // Load persisted dynamic app name and launcher alias
+        // Load persisted dynamic app config, name, and launcher alias
+        val savedConfigJson = prefs?.getString(KEY_REMOTE_CONFIG_JSON, null)
+        if (!savedConfigJson.isNullOrBlank()) {
+            val loaded = com.example.data.model.AppRemoteConfig.fromJsonString(savedConfigJson)
+            _appRemoteConfig.value = loaded
+            _appName.value = loaded.appName
+        }
         val savedName = prefs?.getString(KEY_DYNAMIC_APP_NAME, null)
         if (!savedName.isNullOrBlank()) {
             _appName.value = savedName
+            _appRemoteConfig.value = _appRemoteConfig.value.copy(appName = savedName)
         }
         val savedAliasKey = prefs?.getString(KEY_ACTIVE_LAUNCHER_ALIAS, null)
         if (!savedAliasKey.isNullOrBlank()) {
@@ -441,25 +454,94 @@ object FirestoreSyncManager {
                     return@addSnapshotListener
                 }
                 if (snapshot != null && snapshot.exists()) {
-                    val cloudAppName = snapshot.getString("appName")?.trim()
-                    if (!cloudAppName.isNullOrBlank()) {
-                        _appName.value = cloudAppName
-                        prefs?.edit()?.putString(KEY_DYNAMIC_APP_NAME, cloudAppName)?.apply()
-                    }
-                    val cloudAliasKey = snapshot.getString("launcherAlias")?.trim()
-                    if (!cloudAliasKey.isNullOrBlank()) {
-                        val option = LauncherAliasOption.fromKeyOrLabel(cloudAliasKey)
-                        val previousOption = _activeLauncherAlias.value
-                        _activeLauncherAlias.value = option
-                        prefs?.edit()?.putString(KEY_ACTIVE_LAUNCHER_ALIAS, option.key)?.apply()
-                        if (previousOption != option) {
-                            appContext?.let { ctx ->
-                                LauncherIconAliasManager.applyLauncherAlias(ctx, option)
-                            }
-                        }
-                    }
+                    applyConfigSnapshot(snapshot)
                 }
             }
+    }
+
+    private fun applyConfigSnapshot(snapshot: com.google.firebase.firestore.DocumentSnapshot) {
+        val current = _appRemoteConfig.value
+        val cloudAppName = snapshot.getString("appName")?.trim()?.takeIf { it.isNotBlank() } ?: current.appName
+        val pinnedRaw = (snapshot.get("pinnedListingIds") as? List<*>)
+            ?.mapNotNull { (it as? Number)?.toLong() ?: it?.toString()?.toLongOrNull() }
+            ?.toSet()
+        val bannedRaw = (snapshot.get("bannedUserIds") as? List<*>)
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf { uid -> uid.isNotBlank() } }
+            ?.toSet()
+        val bannedNamesRaw = (snapshot.get("bannedUserNames") as? Map<*, *>)
+            ?.entries
+            ?.mapNotNull { (k, v) ->
+                val ks = k?.toString()?.trim().orEmpty()
+                val vs = v?.toString()?.trim().orEmpty()
+                if (ks.isNotBlank() && vs.isNotBlank()) ks to vs else null
+            }
+            ?.toMap()
+
+        val updated = current.copy(
+            appName = cloudAppName,
+            appTagline = snapshot.getString("appTagline") ?: current.appTagline,
+            announcementEnabled = snapshot.getBoolean("announcementEnabled") ?: current.announcementEnabled,
+            announcementText = snapshot.getString("announcementText") ?: current.announcementText,
+            liveChatEnabled = snapshot.getBoolean("liveChatEnabled") ?: current.liveChatEnabled,
+            liveChatLocked = snapshot.getBoolean("liveChatLocked") ?: current.liveChatLocked,
+            allowPrivateMessaging = snapshot.getBoolean("allowPrivateMessaging") ?: current.allowPrivateMessaging,
+            allowQuickLogin = snapshot.getBoolean("allowQuickLogin") ?: current.allowQuickLogin,
+            maintenanceMode = snapshot.getBoolean("maintenanceMode") ?: current.maintenanceMode,
+            maintenanceMessage = snapshot.getString("maintenanceMessage") ?: current.maintenanceMessage,
+            customGuidelinesText = snapshot.getString("customGuidelinesText") ?: current.customGuidelinesText,
+            supportWhatsapp = snapshot.getString("supportWhatsapp") ?: current.supportWhatsapp,
+            featuredMatchmakerId = snapshot.getLong("featuredMatchmakerId") ?: current.featuredMatchmakerId,
+            pinnedListingIds = pinnedRaw ?: current.pinnedListingIds,
+            bannedUserIds = bannedRaw ?: current.bannedUserIds,
+            bannedUserNames = bannedNamesRaw ?: current.bannedUserNames
+        )
+
+        _appRemoteConfig.value = updated
+        _appName.value = updated.appName
+        prefs?.edit()
+            ?.putString(KEY_DYNAMIC_APP_NAME, updated.appName)
+            ?.putString(KEY_REMOTE_CONFIG_JSON, updated.toJsonString())
+            ?.apply()
+
+        val cloudAliasKey = snapshot.getString("launcherAlias")?.trim()
+        if (!cloudAliasKey.isNullOrBlank()) {
+            val option = LauncherAliasOption.fromKeyOrLabel(cloudAliasKey)
+            val previousOption = _activeLauncherAlias.value
+            _activeLauncherAlias.value = option
+            prefs?.edit()?.putString(KEY_ACTIVE_LAUNCHER_ALIAS, option.key)?.apply()
+            if (previousOption != option) {
+                appContext?.let { ctx ->
+                    LauncherIconAliasManager.applyLauncherAlias(ctx, option)
+                }
+            }
+        }
+    }
+
+    /**
+     * Persists and broadcasts the complete AppRemoteConfig silently to Firestore & SharedPreferences.
+     */
+    suspend fun updateAppRemoteConfigInCloudAndLocal(
+        config: com.example.data.model.AppRemoteConfig
+    ) = withContext(Dispatchers.IO) {
+        val cleanName = config.appName.trim().ifBlank { DEFAULT_DYNAMIC_APP_NAME }
+        val normalized = config.copy(appName = cleanName)
+        _appRemoteConfig.value = normalized
+        _appName.value = cleanName
+        prefs?.edit()
+            ?.putString(KEY_DYNAMIC_APP_NAME, cleanName)
+            ?.putString(KEY_REMOTE_CONFIG_JSON, normalized.toJsonString())
+            ?.apply()
+
+        val db = getFirestore() ?: return@withContext
+        try {
+            db.collection(COLLECTION_APP_CONFIG)
+                .document(DOC_GENERAL_SETTINGS)
+                .set(normalized.toFirestoreMap(), SetOptions.merge())
+                .await()
+            Log.d(TAG, "AppRemoteConfig synced silently to Firestore")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to sync AppRemoteConfig to Firestore: ${e.message}", e)
+        }
     }
 
     /**
@@ -468,23 +550,7 @@ object FirestoreSyncManager {
      */
     suspend fun updateAppNameInCloudAndLocal(newAppName: String) = withContext(Dispatchers.IO) {
         val cleaned = newAppName.trim().ifBlank { DEFAULT_DYNAMIC_APP_NAME }
-        _appName.value = cleaned
-        prefs?.edit()?.putString(KEY_DYNAMIC_APP_NAME, cleaned)?.apply()
-
-        val db = getFirestore() ?: return@withContext
-        try {
-            val data = hashMapOf(
-                "appName" to cleaned,
-                "updatedAt" to System.currentTimeMillis()
-            )
-            db.collection(COLLECTION_APP_CONFIG)
-                .document(DOC_GENERAL_SETTINGS)
-                .set(data, SetOptions.merge())
-                .await()
-            Log.d(TAG, "Dynamic app name '$cleaned' saved to Firestore")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to save dynamic app name to Firestore: ${e.message}", e)
-        }
+        updateAppRemoteConfigInCloudAndLocal(_appRemoteConfig.value.copy(appName = cleaned))
     }
 
     /**
@@ -537,17 +603,7 @@ object FirestoreSyncManager {
                     .get()
                     .await()
                 if (configDoc.exists()) {
-                    val cloudAppName = configDoc.getString("appName")?.trim()
-                    if (!cloudAppName.isNullOrBlank()) {
-                        _appName.value = cloudAppName
-                        prefs?.edit()?.putString(KEY_DYNAMIC_APP_NAME, cloudAppName)?.apply()
-                    }
-                    val cloudAliasKey = configDoc.getString("launcherAlias")?.trim()
-                    if (!cloudAliasKey.isNullOrBlank()) {
-                        val option = LauncherAliasOption.fromKeyOrLabel(cloudAliasKey)
-                        _activeLauncherAlias.value = option
-                        prefs?.edit()?.putString(KEY_ACTIVE_LAUNCHER_ALIAS, option.key)?.apply()
-                    }
+                    applyConfigSnapshot(configDoc)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Could not fetch app_config from Firestore: ${e.message}")
@@ -915,6 +971,14 @@ object FirestoreSyncManager {
             val id = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id
             val convId = doc.getString("conversationId")?.takeIf { it.isNotBlank() } ?: fallbackConvId
             if (convId.isBlank()) return null
+            val rawText = doc.getString("text") ?: ""
+            val rawImageUrl = doc.getString("imageUrl") ?: doc.getString("image_url") ?: ""
+            val (decodedText, decodedImageUrl) = ChatMessageCodec.decode(rawText, rawImageUrl)
+            val finalText = if (decodedImageUrl.isNotBlank() && decodedText == ChatMessageCodec.PHOTO_PREVIEW_LABEL) {
+                ""
+            } else {
+                decodedText
+            }
             ChatMessageEntity(
                 id = id,
                 conversationId = convId,
@@ -922,7 +986,8 @@ object FirestoreSyncManager {
                 senderName = doc.getString("senderName") ?: "",
                 senderRole = doc.getString("senderRole") ?: "visitor",
                 receiverId = doc.getString("receiverId") ?: "",
-                text = doc.getString("text") ?: "",
+                text = finalText,
+                imageUrl = decodedImageUrl,
                 status = doc.getString("status") ?: "sent",
                 createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
             )
@@ -992,6 +1057,7 @@ object FirestoreSyncManager {
                     put("senderRole", m.senderRole)
                     put("receiverId", m.receiverId)
                     put("text", m.text)
+                    put("imageUrl", m.imageUrl)
                     put("status", m.status)
                     put("createdAt", m.createdAt)
                 }
@@ -1058,6 +1124,7 @@ object FirestoreSyncManager {
                         senderRole = obj.optString("senderRole", "visitor"),
                         receiverId = obj.optString("receiverId", ""),
                         text = obj.optString("text", ""),
+                        imageUrl = obj.optString("imageUrl", ""),
                         status = obj.optString("status", "sent"),
                         createdAt = obj.optLong("createdAt", System.currentTimeMillis())
                     )
@@ -1186,6 +1253,52 @@ object FirestoreSyncManager {
         activeMessagesTopListener = null
         activeMessagesSubListener?.remove()
         activeMessagesSubListener = null
+        activeConversationTypingListener?.remove()
+        activeConversationTypingListener = null
+    }
+
+    fun startActiveConversationTypingSync(
+        conversationId: String,
+        myUid: String,
+        onRemoteTypingChanged: (Boolean) -> Unit
+    ) {
+        activeConversationTypingListener?.remove()
+        activeConversationTypingListener = null
+        if (conversationId.isBlank() || myUid.isBlank()) {
+            onRemoteTypingChanged(false)
+            return
+        }
+        val db = getFirestore() ?: return
+        activeConversationTypingListener = db.collection(COLLECTION_CONVERSATIONS)
+            .document(conversationId)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null || !snapshot.exists()) return@addSnapshotListener
+                val typingUid = snapshot.getString("typingUserId").orEmpty()
+                val typingAt = snapshot.getLong("typingAt") ?: 0L
+                val isOtherTyping = typingUid.isNotBlank() &&
+                    typingUid != myUid &&
+                    (System.currentTimeMillis() - typingAt) in 0L..7000L
+                onRemoteTypingChanged(isOtherTyping)
+            }
+    }
+
+    suspend fun updateTypingStatusInCloud(
+        conversationId: String,
+        userId: String,
+        isTyping: Boolean
+    ) = withContext(Dispatchers.IO) {
+        if (conversationId.isBlank() || userId.isBlank()) return@withContext
+        val db = getFirestore() ?: return@withContext
+        try {
+            val payload = hashMapOf<String, Any>(
+                "typingUserId" to if (isTyping) userId else "",
+                "typingAt" to if (isTyping) System.currentTimeMillis() else 0L
+            )
+            db.collection(COLLECTION_CONVERSATIONS)
+                .document(conversationId)
+                .set(payload, SetOptions.merge())
+                .await()
+        } catch (_: Exception) {}
     }
 
     fun startActiveChatMessagesSync(
@@ -1327,8 +1440,9 @@ object FirestoreSyncManager {
         messagingDao: MessagingDao
     ) = withContext(Dispatchers.IO) {
         val isVisitorSender = message.senderRole == "visitor"
+        val previewLastMsg = ChatMessageCodec.conversationPreview(message.text, message.imageUrl)
         val updatedConv = conversation.copy(
-            lastMessage = message.text,
+            lastMessage = previewLastMsg,
             lastMessageAt = message.createdAt,
             unreadByMatchmaker = if (isVisitorSender) conversation.unreadByMatchmaker + 1 else conversation.unreadByMatchmaker,
             unreadByVisitor = if (!isVisitorSender) conversation.unreadByVisitor + 1 else conversation.unreadByVisitor
@@ -1372,6 +1486,7 @@ object FirestoreSyncManager {
                 "senderRole" to deliveredMsg.senderRole,
                 "receiverId" to deliveredMsg.receiverId,
                 "text" to deliveredMsg.text,
+                "imageUrl" to deliveredMsg.imageUrl,
                 "status" to deliveredMsg.status,
                 "createdAt" to deliveredMsg.createdAt
             )

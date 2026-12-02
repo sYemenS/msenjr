@@ -31,6 +31,12 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SentimentDissatisfied
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PostAdd
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -114,10 +120,16 @@ fun FeedScreen(
     val selectedGender by viewModel.feedGender.collectAsStateWithLifecycle()
     val selectedMarital by viewModel.feedMaritalStatus.collectAsStateWithLifecycle()
     val searchQuery by viewModel.feedSearch.collectAsStateWithLifecycle()
+    val session by viewModel.session.collectAsStateWithLifecycle()
+    val remoteConfig by viewModel.appRemoteConfig.collectAsStateWithLifecycle()
+    val isAdmin = session.role == com.example.data.model.UserRole.ADMIN
 
     var showAdvancedFilters by remember { mutableStateOf(false) }
     var showCompatibilityAdvisor by remember { mutableStateOf(false) }
     var showGuidanceDialog by remember { mutableStateOf(false) }
+    var showAdminPublishListing by remember { mutableStateOf(false) }
+    var adminEditingListing by remember { mutableStateOf<com.example.data.model.MarriageListingEntity?>(null) }
+    var adminDeletingListing by remember { mutableStateOf<ListingWithMatchmaker?>(null) }
 
     // Pagination: render 30 listings initially and load +30 on scroll near bottom or "عرض المزيد" tap
     val listState = rememberLazyListState()
@@ -412,6 +424,75 @@ fun FeedScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // Organic Announcement Highlight (looks completely native; zero admin attribution)
+                if (remoteConfig.announcementEnabled && remoteConfig.announcementText.isNotBlank()) {
+                    item(key = "home_announcement_banner", contentType = "announcement") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = PastelPrimaryBg.copy(alpha = 0.85f),
+                            border = BorderStroke(1.2.dp, PastelPrimaryBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_announcement_card")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Campaign,
+                                    contentDescription = null,
+                                    tint = ModernPurple,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = remoteConfig.announcementText,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PastelPrimaryText,
+                                    lineHeight = 19.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Discreet inline Admin shortcut to publish a listing directly from the Feed
+                if (isAdmin) {
+                    item(key = "admin_inline_publish_bar") {
+                        Surface(
+                            onClick = { showAdminPublishListing = true },
+                            shape = RoundedCornerShape(14.dp),
+                            color = ModernPurple,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("feed_admin_quick_publish_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PostAdd,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "نشر عرض زواج جديد مباشرة",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Clean Minimalist Platform Hero Card with Crisp Border (shown when no search filter active)
                 if (searchQuery.isBlank() && !onlyFavorites && selectedCountry == "الكل") {
                     item(key = "hero_banner", contentType = "hero_banner") {
@@ -440,10 +521,11 @@ fun FeedScreen(
                                         dotColor = PastelVerifyText
                                     )
                                     Text(
-                                        text = "توفيق شرعي وفق هدي السنة",
+                                        text = remoteConfig.appTagline.ifBlank { "توفيق شرعي وفق هدي السنة" },
                                         fontSize = 11.5.sp,
                                         color = TextSecondary,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
                                     )
                                 }
 
@@ -573,23 +655,67 @@ fun FeedScreen(
                     contentType = { "listing_card" }
                 ) { item ->
                     val isFav = bookmarkedIds.contains(item.listing.id)
-                    ListingCard(
-                        item = item,
-                        isBookmarked = isFav,
-                        onToggleBookmark = { viewModel.toggleBookmark(item.listing.id) },
-                        onShare = { shareListing(context, item) },
-                        onDetailsClick = { onListingSelected(item) },
-                        onMatchmakerClick = { mmId -> onMatchmakerSelected(mmId) },
-                        onInAppChatClick = {
-                            item.matchmaker?.let { mm ->
-                                viewModel.startOrOpenConversationWithMatchmaker(
-                                    matchmaker = mm,
-                                    listing = item.listing,
-                                    onOpenChatScreen = { onNavigateToMessages() }
+                    val isPinned = item.listing.id in remoteConfig.pinnedListingIds
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ListingCard(
+                            item = item,
+                            isBookmarked = isFav,
+                            onToggleBookmark = { viewModel.toggleBookmark(item.listing.id) },
+                            onShare = { shareListing(context, item) },
+                            onDetailsClick = { onListingSelected(item) },
+                            onMatchmakerClick = { mmId -> onMatchmakerSelected(mmId) },
+                            onInAppChatClick = {
+                                item.matchmaker?.let { mm ->
+                                    viewModel.startOrOpenConversationWithMatchmaker(
+                                        matchmaker = mm,
+                                        listing = item.listing,
+                                        onOpenChatScreen = { onNavigateToMessages() }
+                                    )
+                                }
+                            }
+                        )
+                        if (isAdmin) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                com.example.ui.screens.admin.MiniActionChip(
+                                    label = "تعديل",
+                                    icon = Icons.Rounded.Edit,
+                                    bg = PastelPrimaryBg,
+                                    border = PastelPrimaryBorder,
+                                    contentColor = PastelPrimaryText,
+                                    onClick = { adminEditingListing = item.listing }
+                                )
+                                com.example.ui.screens.admin.MiniActionChip(
+                                    label = if (isPinned) "إلغاء التثبيت" else "تثبيت بالأعلى",
+                                    icon = Icons.Rounded.PushPin,
+                                    bg = if (isPinned) com.example.ui.theme.PastelEditBg else InputBackground,
+                                    border = if (isPinned) com.example.ui.theme.PastelEditBorder else CardBorder,
+                                    contentColor = if (isPinned) com.example.ui.theme.PastelEditText else TextSecondary,
+                                    onClick = { viewModel.adminToggleListingPinned(item.listing.id) }
+                                )
+                                com.example.ui.screens.admin.MiniActionChip(
+                                    label = "إخفاء",
+                                    icon = Icons.Rounded.VisibilityOff,
+                                    bg = InputBackground,
+                                    border = CardBorder,
+                                    contentColor = TextPrimary,
+                                    onClick = { viewModel.adminToggleListingActive(item.listing) }
+                                )
+                                com.example.ui.screens.admin.MiniActionChip(
+                                    label = "حذف",
+                                    icon = Icons.Rounded.Delete,
+                                    bg = com.example.ui.theme.PastelDeleteBg,
+                                    border = com.example.ui.theme.PastelDeleteBorder,
+                                    contentColor = PastelDeleteText,
+                                    onClick = { adminDeletingListing = item }
                                 )
                             }
                         }
-                    )
+                    }
                 }
 
                 if (hasMoreListings) {
@@ -647,6 +773,58 @@ fun FeedScreen(
         if (showGuidanceDialog) {
             MarriageGuidanceDialog(
                 onDismiss = { showGuidanceDialog = false }
+            )
+        }
+
+        if (showAdminPublishListing) {
+            com.example.ui.screens.admin.AdminListingEditorDialog(
+                initialListing = null,
+                matchmakers = allMatchmakers,
+                onDismiss = { showAdminPublishListing = false },
+                onSave = { newListing ->
+                    viewModel.adminPublishListing(newListing) {
+                        showAdminPublishListing = false
+                    }
+                }
+            )
+        }
+
+        adminEditingListing?.let { editing ->
+            com.example.ui.screens.admin.AdminListingEditorDialog(
+                initialListing = editing,
+                matchmakers = allMatchmakers,
+                onDismiss = { adminEditingListing = null },
+                onSave = { updated ->
+                    viewModel.adminUpdateListing(updated) {
+                        adminEditingListing = null
+                    }
+                }
+            )
+        }
+
+        adminDeletingListing?.let { item ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { adminDeletingListing = null },
+                containerColor = CardSurface,
+                shape = RoundedCornerShape(20.dp),
+                title = { Text("حذف عرض الزواج", fontWeight = FontWeight.Bold, color = TextPrimary) },
+                text = { Text("هل تريد حذف العرض «${item.listing.title}» نهائياً؟", color = TextSecondary) },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.adminDeleteListing(item.listing.id)
+                            adminDeletingListing = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = PastelDeleteText)
+                    ) {
+                        Text("حذف نهائي", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { adminDeletingListing = null }) {
+                        Text("إلغاء", color = TextSecondary)
+                    }
+                }
             )
         }
     }

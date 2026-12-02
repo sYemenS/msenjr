@@ -63,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -476,24 +477,32 @@ fun ListingCard(
     val matchmakerRowBorder = remember { PastelPrimaryBorder.copy(alpha = 0.55f) }
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(
             containerColor = CardSurface
         ),
-        border = BorderStroke(1.5.dp, cardBorderColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.5.dp),
+        border = BorderStroke(1.3.dp, cardBorderColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
         modifier = modifier
             .fillMaxWidth()
             .clickable { onDetailsClick() }
             .testTag("listing_card_${listing.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Subtle Top Accent Strip for Immediate Visual Clarity
+            // Sleek Gradient Top Accent Strip for Immediate Visual Clarity
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(5.dp)
-                    .background(accentColor)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = if (isBride) {
+                                listOf(Color(0xFFBE185D), Color(0xFFDB2777), Color(0xFFF472B6))
+                            } else {
+                                listOf(ModernPurpleDark, ModernPurple, Color(0xFF9333EA))
+                            }
+                        )
+                    )
             )
 
             Column(modifier = Modifier.padding(18.dp)) {
@@ -910,24 +919,28 @@ fun MatchmakerCard(
     val context = LocalContext.current
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(
             containerColor = CardSurface
         ),
-        border = BorderStroke(1.5.dp, CardBorder),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.5.dp),
+        border = BorderStroke(1.3.dp, CardBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
         modifier = modifier
             .fillMaxWidth()
             .clickable { onProfileClick() }
             .testTag("matchmaker_card_${matchmaker.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Subtle Top Accent Bar
+            // Sleek Gradient Top Accent Bar
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
-                    .background(ModernPurple)
+                    .height(5.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(ModernPurpleDark, ModernPurple, Color(0xFF9333EA))
+                        )
+                    )
             )
 
             Column(modifier = Modifier.padding(18.dp)) {

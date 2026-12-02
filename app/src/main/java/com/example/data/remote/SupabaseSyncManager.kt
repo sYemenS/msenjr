@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import com.example.BuildConfig
+import com.example.data.model.ChatMessageCodec
 import com.example.data.model.ChatMessageEntity
 import com.example.data.model.ConversationEntity
 import com.example.data.model.MarriageListingEntity
@@ -305,6 +306,68 @@ object SupabaseSyncManager {
             }
         }
 
+    /**
+     * Silently deletes a specific public chat message from Supabase so it disappears for all users.
+     */
+    suspend fun deletePublicChatMessage(messageId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            if (!isConfigured() || messageId.isBlank()) {
+                return@withContext Result.success(Unit)
+            }
+            val url = restBaseHttpUrl(TABLE_PUBLIC_CHAT)?.newBuilder()
+                ?.addQueryParameter("id", "eq.$messageId")
+                ?.build()
+                ?: return@withContext Result.failure(IllegalStateException("رابط Supabase غير صالح"))
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .withSupabaseHeaders()
+                    .delete()
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        Result.success(Unit)
+                    } else {
+                        val body = response.body?.string().orEmpty()
+                        Log.w(TAG, "deletePublicChatMessage failed (${response.code}): $body")
+                        Result.failure(IOException(extractReadableError(response.code, body)))
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "deletePublicChatMessage exception: ${e.message}")
+                Result.failure(e)
+            }
+        }
+
+    /**
+     * Silently clears all public chat messages from Supabase.
+     */
+    suspend fun clearAllPublicChatMessages(): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            if (!isConfigured()) return@withContext Result.success(Unit)
+            val url = restBaseHttpUrl(TABLE_PUBLIC_CHAT)?.newBuilder()
+                ?.addQueryParameter("id", "not.is.null")
+                ?.build()
+                ?: return@withContext Result.failure(IllegalStateException("رابط Supabase غير صالح"))
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .withSupabaseHeaders()
+                    .delete()
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        Result.success(Unit)
+                    } else {
+                        val body = response.body?.string().orEmpty()
+                        Result.failure(IOException(extractReadableError(response.code, body)))
+                    }
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
     // =========================================================================
     // 3. Users Table (`users`) — Quick Access & Registered Accounts
     // =========================================================================
@@ -545,20 +608,31 @@ object SupabaseSyncManager {
                 put("sender_name", message.senderName)
                 put("sender_role", message.senderRole)
                 if (message.receiverId.isNotBlank()) put("receiver_id", message.receiverId)
-                put("text", message.text)
-                put("content", message.text)
+                put("text", message.text.ifBlank { if (message.imageUrl.isNotBlank()) ChatMessageCodec.PHOTO_PREVIEW_LABEL else "" })
+                put("content", message.text.ifBlank { if (message.imageUrl.isNotBlank()) ChatMessageCodec.PHOTO_PREVIEW_LABEL else "" })
+                if (message.imageUrl.isNotBlank()) {
+                    put("image_url", message.imageUrl)
+                    put("message_type", "image")
+                }
                 put("status", message.status)
                 put("is_read", message.status == "read")
             }
             val result = postWithSchemaAdaptation(
                 table = TABLE_MESSAGES,
                 payload = payload,
-                prefer = "return=representation"
+                prefer = "return=representation",
+                onColumnDropped = { droppedCol, workingPayload ->
+                    if (droppedCol == "image_url" && message.imageUrl.isNotBlank()) {
+                        val encoded = ChatMessageCodec.encodeFallbackText(message.imageUrl, message.text)
+                        if (workingPayload.has("text")) workingPayload.put("text", encoded)
+                        if (workingPayload.has("content")) workingPayload.put("content", encoded)
+                    }
+                }
             )
             result.map { body ->
                 try {
                     val trimmed = body.trim()
-                    if (trimmed.startsWith("[")) {
+                    val parsed = if (trimmed.startsWith("[")) {
                         val arr = JSONArray(trimmed)
                         if (arr.length() > 0) parsePrivateMessage(arr.getJSONObject(0), message.conversationId)
                         else message.copy(status = "delivered")
@@ -566,6 +640,11 @@ object SupabaseSyncManager {
                         parsePrivateMessage(JSONObject(trimmed), message.conversationId)
                     } else {
                         message.copy(status = "delivered")
+                    }
+                    if (parsed.imageUrl.isBlank() && message.imageUrl.isNotBlank()) {
+                        parsed.copy(imageUrl = message.imageUrl, text = message.text)
+                    } else {
+                        parsed
                     }
                 } catch (_: Exception) {
                     message.copy(status = "delivered")
@@ -728,6 +807,65 @@ object SupabaseSyncManager {
         } catch (_: Exception) {}
     }
 
+    /**
+     * Publishes real typing heartbeat for `userId` on `conversations` row (schema-adaptive).
+     */
+    suspend fun updateTypingStatus(
+        conversationId: String,
+        userId: String,
+        isTyping: Boolean
+    ) = withContext(Dispatchers.IO) {
+        if (!isConfigured() || conversationId.isBlank() || userId.isBlank()) return@withContext
+        try {
+            val convUrl = restBaseHttpUrl(TABLE_CONVERSATIONS)?.newBuilder()
+                ?.addQueryParameter("id", "eq.$conversationId")
+                ?.build() ?: return@withContext
+            val patch = JSONObject().apply {
+                put("typing_user_id", if (isTyping) userId else "")
+                put("typing_at", if (isTyping) formatIsoNow() else "")
+            }
+            patchWithSchemaAdaptation(convUrl, patch)
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Checks whether the remote participant in `conversationId` sent a recent typing heartbeat.
+     */
+    suspend fun fetchOtherParticipantTyping(
+        conversationId: String,
+        myUid: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured() || conversationId.isBlank() || myUid.isBlank()) return@withContext false
+        val url = restBaseHttpUrl(TABLE_CONVERSATIONS)?.newBuilder()
+            ?.addQueryParameter("select", "*")
+            ?.addQueryParameter("id", "eq.$conversationId")
+            ?.addQueryParameter("limit", "1")
+            ?.build() ?: return@withContext false
+        return@withContext try {
+            val request = Request.Builder()
+                .url(url)
+                .withSupabaseHeaders()
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use false
+                val arr = JSONArray(response.body?.string().orEmpty().ifBlank { "[]" })
+                if (arr.length() == 0) return@use false
+                val obj = arr.optJSONObject(0) ?: return@use false
+                val typingUid = obj.optStringNonNull("typing_user_id")
+                val typingAtRaw = obj.optStringNonNull("typing_at")
+                if (typingUid.isBlank() || typingUid == myUid || typingAtRaw.isBlank()) {
+                    false
+                } else {
+                    val typingMillis = typingAtRaw.toLongOrNull() ?: parseIsoTimestampToMillis(typingAtRaw)
+                    (System.currentTimeMillis() - typingMillis) in 0L..7000L
+                }
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     // =========================================================================
     // Internal HTTP & JSON Helpers
     // =========================================================================
@@ -736,7 +874,8 @@ object SupabaseSyncManager {
         table: String,
         payload: JSONObject,
         queryParams: Map<String, String> = emptyMap(),
-        prefer: String = "return=representation"
+        prefer: String = "return=representation",
+        onColumnDropped: ((String, JSONObject) -> Unit)? = null
     ): Result<String> {
         val workingPayload = JSONObject(payload.toString())
         val currentQueryParams = queryParams.toMutableMap()
@@ -774,6 +913,7 @@ object SupabaseSyncManager {
                         val missingCol = colMatch.groupValues[1]
                         if (workingPayload.has(missingCol)) {
                             workingPayload.remove(missingCol)
+                            onColumnDropped?.invoke(missingCol, workingPayload)
                             continue
                         }
                     }
@@ -983,9 +1123,18 @@ object SupabaseSyncManager {
     private fun parsePrivateMessage(obj: JSONObject, fallbackConvId: String): ChatMessageEntity {
         val id = obj.optStringNonNull("id").ifBlank { UUID.randomUUID().toString() }
         val convId = obj.optStringNonNull("conversation_id").ifBlank { fallbackConvId }
-        val text = obj.optStringNonNull("text")
+        val rawText = obj.optStringNonNull("text")
             .ifBlank { obj.optStringNonNull("content") }
             .ifBlank { obj.optStringNonNull("message") }
+        val rawImageUrl = obj.optStringNonNull("image_url")
+            .ifBlank { obj.optStringNonNull("imageUrl") }
+            .ifBlank { obj.optStringNonNull("media_url") }
+        val (decodedText, decodedImageUrl) = ChatMessageCodec.decode(rawText, rawImageUrl)
+        val finalText = if (decodedImageUrl.isNotBlank() && decodedText == ChatMessageCodec.PHOTO_PREVIEW_LABEL) {
+            ""
+        } else {
+            decodedText
+        }
         val isRead = obj.optBoolean("is_read", false)
         val status = obj.optStringNonNull("status").ifBlank { if (isRead) "read" else "delivered" }
         val createdRaw = obj.optStringNonNull("created_at")
@@ -998,7 +1147,8 @@ object SupabaseSyncManager {
             senderName = obj.optStringNonNull("sender_name"),
             senderRole = obj.optStringNonNull("sender_role").ifBlank { "member" },
             receiverId = obj.optStringNonNull("receiver_id"),
-            text = text,
+            text = finalText,
+            imageUrl = decodedImageUrl,
             status = status,
             createdAt = createdMillis
         )

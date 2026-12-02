@@ -1,9 +1,11 @@
 package com.example.ui.screens.matchmaker
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,13 +29,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -60,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -77,10 +83,14 @@ import com.example.ui.components.ListingCard
 import com.example.ui.components.ModernFilterPill
 import com.example.ui.components.ModernSelectableCityChip
 import com.example.ui.components.ModernStatusDotBadge
+import com.example.ui.components.OrbLoadingIndicator
+import com.example.ui.components.ReportContentDialog
 import com.example.ui.components.VerifiedBadge
 import com.example.ui.components.dialPhone
 import com.example.ui.components.modernInputColors
 import com.example.ui.components.openWhatsApp
+import com.example.ui.screens.messages.ChatImagePreviewData
+import com.example.ui.screens.messages.ChatImageViewerDialog
 import com.example.ui.theme.AppBackground
 import com.example.ui.theme.CardBorder
 import com.example.ui.theme.CardSurface
@@ -126,9 +136,13 @@ fun MatchmakerProfileScreen(
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Listings, 1: Send Custom Request, 2: Reviews
     var showAddReviewDialog by remember { mutableStateOf(false) }
+    var showReportMatchmakerDialog by remember { mutableStateOf(false) }
+    var avatarZoomPreview by remember { mutableStateOf<ChatImagePreviewData?>(null) }
 
     BackHandler {
         when {
+            avatarZoomPreview != null -> avatarZoomPreview = null
+            showReportMatchmakerDialog -> showReportMatchmakerDialog = false
             showAddReviewDialog -> showAddReviewDialog = false
             selectedTab != 0 -> selectedTab = 0
             else -> onBack()
@@ -171,6 +185,43 @@ fun MatchmakerProfileScreen(
                     )
                 }
             },
+            actions = {
+                matchmaker?.let { mm ->
+                    IconButton(
+                        onClick = {
+                            val shareText = buildString {
+                                appendLine("ملف الخطّابة المعتمدة: ${mm.fullName}")
+                                appendLine("المدينة: ${mm.city} - ${mm.country}")
+                                appendLine("التقييم: ${mm.rating} ★ • ${mm.totalSuccessMatches} حالة توفيق ناجحة")
+                                if (mm.bio.isNotBlank()) appendLine(mm.bio)
+                                append("عبر تطبيق ${viewModel.appName.value}")
+                            }
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "مشاركة ملف الخطّابة"))
+                        },
+                        modifier = Modifier.testTag("profile_share_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "مشاركة ملف الخطّابة",
+                            tint = ModernPurple
+                        )
+                    }
+                    IconButton(
+                        onClick = { showReportMatchmakerDialog = true },
+                        modifier = Modifier.testTag("profile_report_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Flag,
+                            contentDescription = "الإبلاغ عن ملف الخطّابة",
+                            tint = TextSecondary
+                        )
+                    }
+                }
+            },
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = CardSurface,
                 titleContentColor = TextPrimary,
@@ -180,7 +231,7 @@ fun MatchmakerProfileScreen(
 
         if (matchmaker == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("جاري تحميل بيانات الخطابة...", color = TextSecondary)
+                OrbLoadingIndicator(label = "جاري تحميل بيانات الخطّابة...")
             }
         } else {
             val mm = matchmaker!!
@@ -190,124 +241,195 @@ fun MatchmakerProfileScreen(
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
             ) {
-                // Clean White Profile Header Card with Crisp Border
+                // Executive Royal Gradient Hero Profile Card
                 Card(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = CardSurface),
-                    border = BorderStroke(1.5.dp, CardBorder),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    border = BorderStroke(1.2.dp, CardBorder),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    Column(modifier = Modifier.padding(20.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                com.example.ui.components.MatchmakerAvatar(
-                                    fullName = mm.fullName,
-                                    avatarUrl = mm.avatarUrl,
-                                    size = 66.dp,
-                                    fontSize = 22.sp
-                                )
-                                if (mm.isVerified) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    VerifiedBadge()
-                                }
-                            }
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = mm.fullName,
-                                        fontSize = 19.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = TextPrimary
-                                    )
-                                    if (mm.isVerified) {
-                                        Icon(
-                                            imageVector = Icons.Default.Verified,
-                                            contentDescription = "معتمدة",
-                                            tint = ModernPurple,
-                                            modifier = Modifier.size(19.dp)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Top Royal Gradient Cover Band
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(
+                                            ModernPurpleDark,
+                                            ModernPurple,
+                                            Color(0xFF9333EA)
                                         )
+                                    )
+                                )
+                                .padding(horizontal = 18.dp, vertical = 18.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                // Tappable Avatar with crisp ring + zoom cue when avatar URL exists
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .then(
+                                            if (mm.avatarUrl.isNotBlank()) {
+                                                Modifier.clickable {
+                                                    avatarZoomPreview = ChatImagePreviewData(
+                                                        imageUrl = mm.avatarUrl,
+                                                        senderName = mm.fullName,
+                                                        caption = "${mm.city} - ${mm.country}",
+                                                        timestampText = ""
+                                                    )
+                                                }
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .testTag("matchmaker_profile_avatar")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(80.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                            .padding(3.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        com.example.ui.components.MatchmakerAvatar(
+                                            fullName = mm.fullName,
+                                            avatarUrl = mm.avatarUrl,
+                                            size = 74.dp,
+                                            fontSize = 24.sp
+                                        )
+                                    }
+                                    if (mm.avatarUrl.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .background(CardSurface)
+                                                .border(1.dp, PastelPrimaryBorder, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ZoomIn,
+                                                contentDescription = "تكبير الصورة",
+                                                tint = ModernPurple,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(4.dp))
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.LocationOn,
-                                        contentDescription = null,
-                                        tint = ModernPurple,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "${mm.city} - ${mm.country}",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = TextSecondary
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(50.dp),
-                                        color = PastelEditBg,
-                                        border = BorderStroke(1.dp, PastelEditBorder)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        ) {
+                                        Text(
+                                            text = mm.fullName,
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White
+                                        )
+                                        if (mm.isVerified) {
                                             Icon(
-                                                imageVector = Icons.Default.Star,
-                                                contentDescription = null,
-                                                tint = PastelEditText,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = " ${mm.rating}",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = PastelEditText
+                                                imageVector = Icons.Default.Verified,
+                                                contentDescription = "معتمدة",
+                                                tint = Color(0xFFFDE047),
+                                                modifier = Modifier.size(19.dp)
                                             )
                                         }
                                     }
 
-                                    ModernStatusDotBadge(
-                                        text = "${mm.totalSuccessMatches} توفيق ناجح",
-                                        bgColor = PastelVerifyBg,
-                                        textColor = PastelVerifyText,
-                                        dotColor = PastelVerifyText
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.LocationOn,
+                                            contentDescription = null,
+                                            tint = Color.White.copy(alpha = 0.9f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "${mm.city} - ${mm.country}",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color.White.copy(alpha = 0.92f)
+                                        )
+                                    }
+
+                                    if (mm.isVerified) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = Color.White.copy(alpha = 0.18f),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
+                                        ) {
+                                            Text(
+                                                text = "خطّابة موثّقة ومعتمدة",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Column(modifier = Modifier.padding(18.dp)) {
+                            // 3-Column Metrics Strip
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ProfileMetricPill(
+                                    value = "${mm.rating} ★",
+                                    label = "التقييم",
+                                    bgColor = PastelEditBg,
+                                    borderColor = PastelEditBorder,
+                                    valueColor = PastelEditText,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ProfileMetricPill(
+                                    value = "${mm.totalSuccessMatches}",
+                                    label = "توفيق ناجح",
+                                    bgColor = PastelVerifyBg,
+                                    borderColor = PastelVerifyBorder,
+                                    valueColor = PastelVerifyText,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ProfileMetricPill(
+                                    value = "${listings.size}",
+                                    label = "عروض نشطة",
+                                    bgColor = PastelPrimaryBg,
+                                    borderColor = PastelPrimaryBorder,
+                                    valueColor = PastelPrimaryText,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
 
-                        // Bio
-                        Text(
-                            text = mm.bio,
-                            fontSize = 13.5.sp,
-                            color = TextPrimary,
-                            lineHeight = 21.sp
-                        )
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            // Bio
+                            Text(
+                                text = mm.bio,
+                                fontSize = 13.5.sp,
+                                color = TextPrimary,
+                                lineHeight = 21.sp
+                            )
 
                         Spacer(modifier = Modifier.height(10.dp))
 
@@ -462,6 +584,7 @@ fun MatchmakerProfileScreen(
                                     color = PastelVerifyText
                                 )
                             }
+                        }
                         }
                     }
                 }
@@ -992,6 +1115,68 @@ fun MatchmakerProfileScreen(
                     }
                 )
             }
+
+            // Full-Screen Avatar Zoom Viewer
+            avatarZoomPreview?.let { preview ->
+                ChatImageViewerDialog(
+                    data = preview,
+                    onDismiss = { avatarZoomPreview = null }
+                )
+            }
+
+            // Report Matchmaker Profile Dialog
+            if (showReportMatchmakerDialog) {
+                ReportContentDialog(
+                    targetName = mm.fullName,
+                    onDismiss = { showReportMatchmakerDialog = false },
+                    onSubmitReason = { reason ->
+                        showReportMatchmakerDialog = false
+                        viewModel.reportMatchmakerProfile(
+                            matchmakerId = mm.id,
+                            matchmakerName = mm.fullName,
+                            reason = reason
+                        )
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileMetricPill(
+    value: String,
+    label: String,
+    bgColor: Color,
+    borderColor: Color,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = value,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = valueColor,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextSecondary,
+                maxLines = 1
+            )
         }
     }
 }

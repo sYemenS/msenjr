@@ -51,7 +51,8 @@ import com.example.ui.theme.TextSecondary
 
 @Composable
 fun GuidelinesDialog(
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    customGuidelinesText: String = ""
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -116,6 +117,25 @@ fun GuidelinesDialog(
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
+
+                if (customGuidelinesText.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = PastelPrimaryBg.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                    ) {
+                        Text(
+                            text = customGuidelinesText,
+                            fontSize = 13.sp,
+                            color = TextPrimary,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
 
                 // Intro banner
                 Surface(

@@ -147,6 +147,7 @@ fun ArabMatchmakerApp(viewModel: AppViewModel) {
     val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
     val showEmailVerificationDialog by viewModel.showEmailVerificationRequiredDialog.collectAsStateWithLifecycle()
     val showQuickLoginModal by viewModel.showQuickLoginModal.collectAsStateWithLifecycle()
+    val remoteConfig by viewModel.appRemoteConfig.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     // Automatically direct logged-in Matchmaker or Admin to their dashboard on app launch
@@ -421,7 +422,75 @@ fun ArabMatchmakerApp(viewModel: AppViewModel) {
 
             // Guidelines Dialog
             if (showGuidelinesDialog) {
-                GuidelinesDialog(onDismiss = { showGuidelinesDialog = false })
+                GuidelinesDialog(
+                    onDismiss = { showGuidelinesDialog = false },
+                    customGuidelinesText = remoteConfig.customGuidelinesText
+                )
+            }
+
+            // Maintenance Mode Overlay (non-admin users only; Admin retains full control)
+            if (remoteConfig.maintenanceMode &&
+                session.role != UserRole.ADMIN &&
+                currentTab != ScreenTab.DASHBOARD_OR_LOGIN
+            ) {
+                Surface(
+                    color = AppBackground,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = CardSurface,
+                            border = BorderStroke(1.5.dp, ModernPurple.copy(alpha = 0.25f)),
+                            shadowElevation = 3.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AdminPanelSettings,
+                                    contentDescription = null,
+                                    tint = ModernPurple,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                Text(
+                                    text = "تحديثات وتحسينات جارية",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = com.example.ui.theme.TextPrimary
+                                )
+                                Text(
+                                    text = remoteConfig.maintenanceMessage.ifBlank {
+                                        "نعمل حالياً على تحديث وتحسين خدمات التطبيق، يرجى المحاولة بعد قليل."
+                                    },
+                                    fontSize = 13.5.sp,
+                                    color = com.example.ui.theme.TextSecondary,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    lineHeight = 21.sp
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "دخول الحساب",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ModernPurple,
+                                    modifier = Modifier
+                                        .clickable { navigateToTab(ScreenTab.DASHBOARD_OR_LOGIN) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Email Verification Required Dialog when unverified visitor taps "💬 مراسلة الخطابة داخل التطبيق"

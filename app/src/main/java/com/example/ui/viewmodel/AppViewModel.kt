@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.billing.PlayBillingManager
 import com.example.data.local.AppDatabase
 import com.example.data.model.ActiveChatIdentity
+import com.example.data.model.ChatMessageCodec
 import com.example.data.model.ChatMessageEntity
 import com.example.data.model.ConversationEntity
 import com.example.data.model.DirectInquiryEntity
@@ -86,6 +87,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_QUICK_CHAT_UID_LEGACY = "quick_chat_user_uid"
         private const val KEY_QUICK_CHAT_NAME_LEGACY = "quick_chat_user_name"
         private const val KEY_BLOCKED_USER_IDS = "supabase_blocked_user_ids"
+        private const val KEY_ARCHIVED_CONVERSATION_IDS = "archived_private_conversation_ids"
     }
 
     private val prefs = application.getSharedPreferences("arab_matchmaker_prefs", Context.MODE_PRIVATE)
@@ -203,14 +205,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         Tuple5(country, city, gender, marital, search)
     }
 
-    // Filtered Listings for Feed
+    // Filtered Listings for Feed (silently elevates pinned listings to top)
     val filteredListings: StateFlow<List<ListingWithMatchmaker>> = combine(
         allActiveListings,
         _feedFilters,
         _feedOnlyFavorites,
-        _bookmarkedIds
-    ) { listings, filtersTuple, onlyFavs, favIds ->
+        _bookmarkedIds,
+        FirestoreSyncManager.appRemoteConfig
+    ) { listings, filtersTuple, onlyFavs, favIds, remoteConfig ->
         val (country, city, gender, marital, search) = filtersTuple
+        val pinnedIds = remoteConfig.pinnedListingIds
         listings.filter { item ->
             val l = item.listing
             val matchesFav = !onlyFavs || l.id in favIds
@@ -243,6 +247,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 (item.matchmaker?.fullName?.let { normalizeArabicText(it).contains(normSearch) } == true)
 
             matchesFav && matchesCountry && matchesCity && matchesGender && matchesMarital && matchesSearch
+        }.let { filtered ->
+            if (pinnedIds.isEmpty()) filtered
+            else filtered.sortedWith(
+                compareByDescending<ListingWithMatchmaker> { it.listing.id in pinnedIds }
+                    .thenByDescending { it.listing.createdAt }
+            )
         }
     }
         .flowOn(Dispatchers.Default)
@@ -267,8 +277,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         allMatchmakers,
         _dirCountry,
         _dirCity,
-        _dirSearch
-    ) { matchmakers, country, city, search ->
+        _dirSearch,
+        FirestoreSyncManager.appRemoteConfig
+    ) { matchmakers, country, city, search, remoteConfig ->
+        val featuredId = remoteConfig.featuredMatchmakerId
         matchmakers.filter { m ->
             val matchesCountry = matchesArabicCountryFilter(
                 selectedFilter = country,
@@ -286,6 +298,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 normalizeArabicText(m.bio).contains(normSearch)
 
             matchesCountry && matchesCity && matchesSearch
+        }.let { filtered ->
+            if (featuredId <= 0L) filtered
+            else filtered.sortedByDescending { it.id == featuredId }
         }
     }
         .flowOn(Dispatchers.Default)
@@ -303,6 +318,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val cloudStatus: StateFlow<CloudStatus> = FirestoreSyncManager.cloudStatus
     val cloudStatusMessage: StateFlow<String> = FirestoreSyncManager.statusMessage
     val appName: StateFlow<String> = FirestoreSyncManager.appName
+    val appRemoteConfig: StateFlow<com.example.data.model.AppRemoteConfig> = FirestoreSyncManager.appRemoteConfig
     val activeLauncherAlias: StateFlow<LauncherAliasOption> = FirestoreSyncManager.activeLauncherAlias
 
     // Real-Time In-App Messaging State
@@ -310,6 +326,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _activeConversationId = MutableStateFlow<String?>(null)
     val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
+
+    private val _isOtherParticipantTyping = MutableStateFlow(false)
+    val isOtherParticipantTyping: StateFlow<Boolean> = _isOtherParticipantTyping.asStateFlow()
+
+    private val _isUploadingChatImage = MutableStateFlow(false)
+    val isUploadingChatImage: StateFlow<Boolean> = _isUploadingChatImage.asStateFlow()
+
+    private var lastTypingHeartbeatAt: Long = 0L
+    private var typingAutoClearJob: Job? = null
+    private var remoteTypingExpiryJob: Job? = null
 
     private val _showEmailVerificationRequiredDialog = MutableStateFlow(false)
     val showEmailVerificationRequiredDialog: StateFlow<Boolean> = _showEmailVerificationRequiredDialog.asStateFlow()
@@ -371,6 +397,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _archivedConversationIds = MutableStateFlow<Set<String>>(
+        prefs.getStringSet(KEY_ARCHIVED_CONVERSATION_IDS, emptySet())?.toSet() ?: emptySet()
+    )
+    val archivedConversationIds: StateFlow<Set<String>> = _archivedConversationIds.asStateFlow()
+
+    fun archiveConversation(conversationId: String) {
+        if (conversationId.isBlank()) return
+        val updated = _archivedConversationIds.value + conversationId
+        _archivedConversationIds.value = updated
+        prefs.edit().putStringSet(KEY_ARCHIVED_CONVERSATION_IDS, updated).apply()
+        if (_activeConversationId.value == conversationId) {
+            closeActiveConversation()
+        }
+        emitMessage("تم أرشفة المحادثة ويمكنك استعادتها في أي وقت من تبويب «المؤرشفة»")
+    }
+
+    fun unarchiveConversation(conversationId: String) {
+        if (conversationId.isBlank()) return
+        val updated = _archivedConversationIds.value - conversationId
+        _archivedConversationIds.value = updated
+        prefs.edit().putStringSet(KEY_ARCHIVED_CONVERSATION_IDS, updated).apply()
+        emitMessage("تم استعادة المحادثة إلى قائمة المحادثات النشطة")
+    }
 
     val totalUnreadMessagesCount: StateFlow<Int> = combine(
         userConversations,
@@ -1151,7 +1201,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshActivePrivateMessagesFromSupabase() {
         val convId = _activeConversationId.value ?: return
         val myUid = getCurrentChatIdentity()?.uid.orEmpty()
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val result = SupabaseSyncManager.fetchPrivateMessages(convId)
             result.onSuccess { remoteMsgs ->
                 if (remoteMsgs.isNotEmpty()) {
@@ -1169,12 +1219,86 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
+            if (myUid.isNotBlank()) {
+                val remoteTyping = SupabaseSyncManager.fetchOtherParticipantTyping(convId, myUid)
+                if (remoteTyping) {
+                    updateRemoteTypingIndicator(true)
+                }
+            }
+        }
+    }
+
+    private fun updateRemoteTypingIndicator(isTyping: Boolean) {
+        remoteTypingExpiryJob?.cancel()
+        _isOtherParticipantTyping.value = isTyping
+        if (isTyping) {
+            remoteTypingExpiryJob = viewModelScope.launch {
+                delay(7000L)
+                _isOtherParticipantTyping.value = false
+            }
+        }
+    }
+
+    fun onChatTypingChanged(currentText: String) {
+        val convId = _activeConversationId.value ?: return
+        val myUid = getCurrentChatIdentity()?.uid?.takeIf { it.isNotBlank() } ?: return
+        val isNowTyping = currentText.isNotBlank()
+        typingAutoClearJob?.cancel()
+
+        if (!isNowTyping) {
+            if (lastTypingHeartbeatAt > 0L) {
+                lastTypingHeartbeatAt = 0L
+                viewModelScope.launch(Dispatchers.IO) {
+                    FirestoreSyncManager.updateTypingStatusInCloud(convId, myUid, false)
+                    SupabaseSyncManager.updateTypingStatus(convId, myUid, false)
+                }
+            }
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        if (now - lastTypingHeartbeatAt >= 2500L) {
+            lastTypingHeartbeatAt = now
+            viewModelScope.launch(Dispatchers.IO) {
+                FirestoreSyncManager.updateTypingStatusInCloud(convId, myUid, true)
+                SupabaseSyncManager.updateTypingStatus(convId, myUid, true)
+            }
+        }
+
+        typingAutoClearJob = viewModelScope.launch {
+            delay(4500L)
+            lastTypingHeartbeatAt = 0L
+            withContext(Dispatchers.IO) {
+                FirestoreSyncManager.updateTypingStatusInCloud(convId, myUid, false)
+                SupabaseSyncManager.updateTypingStatus(convId, myUid, false)
+            }
+        }
+    }
+
+    private fun clearOwnTypingStatus(conversationId: String?) {
+        typingAutoClearJob?.cancel()
+        typingAutoClearJob = null
+        val myUid = getCurrentChatIdentity()?.uid?.takeIf { it.isNotBlank() }
+        if (!conversationId.isNullOrBlank() && myUid != null && lastTypingHeartbeatAt > 0L) {
+            lastTypingHeartbeatAt = 0L
+            viewModelScope.launch(Dispatchers.IO) {
+                FirestoreSyncManager.updateTypingStatusInCloud(conversationId, myUid, false)
+                SupabaseSyncManager.updateTypingStatus(conversationId, myUid, false)
+            }
+        } else {
+            lastTypingHeartbeatAt = 0L
         }
     }
 
     fun openConversation(conversationId: String) {
         if (conversationId.isBlank()) return
+        val previousId = _activeConversationId.value
+        if (previousId != null && previousId != conversationId) {
+            clearOwnTypingStatus(previousId)
+        }
         _activeConversationId.value = conversationId
+        updateRemoteTypingIndicator(false)
+
         val myUid = getCurrentChatIdentity()?.uid.orEmpty()
         val readerRole = when (_session.value.role) {
             UserRole.MATCHMAKER -> "matchmaker"
@@ -1187,7 +1311,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             readerRole = readerRole,
             messagingDao = messagingDao
         )
-        viewModelScope.launch {
+        FirestoreSyncManager.startActiveConversationTypingSync(
+            conversationId = conversationId,
+            myUid = myUid,
+            onRemoteTypingChanged = { isTyping -> updateRemoteTypingIndicator(isTyping) }
+        )
+        viewModelScope.launch(Dispatchers.IO) {
             val conv = messagingDao.getConversationById(conversationId)
             val isParticipantOne = conv?.visitorUid == myUid
             if (myUid.isNotBlank()) {
@@ -1211,6 +1340,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeActiveConversation() {
+        val prevId = _activeConversationId.value
+        clearOwnTypingStatus(prevId)
+        updateRemoteTypingIndicator(false)
         _activeConversationId.value = null
         FirestoreSyncManager.stopActiveChatMessagesSync()
     }
@@ -1224,62 +1356,145 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _showQuickLoginModal.value = true
             return
         }
+        if (_session.value.role != UserRole.ADMIN) {
+            val cfg = appRemoteConfig.value
+            if (!cfg.allowPrivateMessaging) {
+                emitMessage("المراسلة الخاصة متوقفة مؤقتاً")
+                return
+            }
+            if (identity.uid in cfg.bannedUserIds) {
+                emitMessage("تعذر إرسال الرسالة في الوقت الحالي")
+                return
+            }
+        }
+        clearOwnTypingStatus(convId)
 
         viewModelScope.launch(Dispatchers.IO) {
-            val conv = messagingDao.getConversationById(convId) ?: return@launch
-            val isParticipantOne = conv.visitorUid == identity.uid
-            val receiverId = if (isParticipantOne) {
-                conv.matchmakerUsername.ifBlank { "matchmaker_${conv.matchmakerId}" }
-            } else {
-                conv.visitorUid
-            }
-            val senderRoleForStorage = when (_session.value.role) {
-                UserRole.MATCHMAKER -> "matchmaker"
-                UserRole.ADMIN -> "admin"
-                UserRole.VISITOR -> if (isParticipantOne) "visitor" else "member"
-            }
-
-            val now = System.currentTimeMillis()
-            val message = ChatMessageEntity(
-                id = "msg_${now}_${UUID.randomUUID().toString().take(6)}",
-                conversationId = conv.id,
-                senderId = identity.uid,
-                senderName = identity.displayName,
-                senderRole = senderRoleForStorage,
-                receiverId = receiverId,
+            dispatchPrivateMessage(
+                convId = convId,
+                identity = identity,
                 text = cleanText,
-                status = "sent",
-                createdAt = now
+                imageUrl = ""
             )
+        }
+    }
 
-            val updatedConv = conv.copy(
-                lastMessage = cleanText,
-                lastMessageAt = now,
-                unreadByVisitor = if (isParticipantOne) 0 else conv.unreadByVisitor + 1,
-                unreadByMatchmaker = if (isParticipantOne) conv.unreadByMatchmaker + 1 else 0
+    fun sendChatImageMessage(uri: Uri, caption: String = "") {
+        val convId = _activeConversationId.value ?: return
+        val identity = getCurrentChatIdentity()
+        if (identity == null) {
+            _showQuickLoginModal.value = true
+            return
+        }
+        if (_session.value.role != UserRole.ADMIN) {
+            val cfg = appRemoteConfig.value
+            if (!cfg.allowPrivateMessaging) {
+                emitMessage("المراسلة الخاصة متوقفة مؤقتاً")
+                return
+            }
+            if (identity.uid in cfg.bannedUserIds) {
+                emitMessage("تعذر إرسال الرسالة في الوقت الحالي")
+                return
+            }
+        }
+        if (_isUploadingChatImage.value) return
+        _isUploadingChatImage.value = true
+        clearOwnTypingStatus(convId)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val bytes = SupabaseSyncManager.compressImageUriToJpegBytes(getApplication(), uri)
+                if (bytes == null) {
+                    emitMessage("تعذر قراءة الصورة المختارة، يرجى اختيار صورة أخرى")
+                    return@launch
+                }
+                val uploadResult = SupabaseSyncManager.uploadImageToSupabaseStorage(bytes, "chats")
+                uploadResult.onSuccess { publicUrl ->
+                    dispatchPrivateMessage(
+                        convId = convId,
+                        identity = identity,
+                        text = caption.trim(),
+                        imageUrl = publicUrl
+                    )
+                }.onFailure { err ->
+                    emitMessage(err.message ?: "تعذر رفع الصورة، يرجى التحقق من اتصال الإنترنت")
+                }
+            } finally {
+                _isUploadingChatImage.value = false
+            }
+        }
+    }
+
+    private suspend fun dispatchPrivateMessage(
+        convId: String,
+        identity: ActiveChatIdentity,
+        text: String,
+        imageUrl: String
+    ) {
+        val conv = messagingDao.getConversationById(convId) ?: return
+        val isParticipantOne = conv.visitorUid == identity.uid
+        val receiverId = if (isParticipantOne) {
+            conv.matchmakerUsername.ifBlank { "matchmaker_${conv.matchmakerId}" }
+        } else {
+            conv.visitorUid
+        }
+        val senderRoleForStorage = when (_session.value.role) {
+            UserRole.MATCHMAKER -> "matchmaker"
+            UserRole.ADMIN -> "admin"
+            UserRole.VISITOR -> if (isParticipantOne) "visitor" else "member"
+        }
+
+        val now = System.currentTimeMillis()
+        val localMsgId = "msg_${now}_${UUID.randomUUID().toString().take(6)}"
+        val message = ChatMessageEntity(
+            id = localMsgId,
+            conversationId = conv.id,
+            senderId = identity.uid,
+            senderName = identity.displayName,
+            senderRole = senderRoleForStorage,
+            receiverId = receiverId,
+            text = text,
+            imageUrl = imageUrl,
+            status = "sent",
+            createdAt = now
+        )
+
+        val previewLastMsg = ChatMessageCodec.conversationPreview(text, imageUrl)
+        val updatedConv = conv.copy(
+            lastMessage = previewLastMsg,
+            lastMessageAt = now,
+            unreadByVisitor = if (isParticipantOne) 0 else conv.unreadByVisitor + 1,
+            unreadByMatchmaker = if (isParticipantOne) conv.unreadByMatchmaker + 1 else 0
+        )
+
+        // Save locally immediately
+        messagingDao.insertConversation(updatedConv)
+        messagingDao.insertMessage(message)
+
+        // Persist in Supabase `conversations` and `messages`
+        SupabaseSyncManager.upsertConversation(updatedConv, lastSenderId = identity.uid)
+        val supaResult = SupabaseSyncManager.insertPrivateMessage(message)
+        var syncedMessage = message
+        supaResult.onSuccess { confirmed ->
+            val delivered = confirmed.copy(
+                status = if (confirmed.status == "read") "read" else "delivered"
             )
-
-            // Save locally immediately
-            messagingDao.insertConversation(updatedConv)
-            messagingDao.insertMessage(message)
-
-            // Persist in Supabase `conversations` and `messages`
-            SupabaseSyncManager.upsertConversation(updatedConv, lastSenderId = identity.uid)
-            val supaResult = SupabaseSyncManager.insertPrivateMessage(message)
-            supaResult.onSuccess { confirmed ->
-                messagingDao.insertMessage(confirmed)
-            }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر حفظ الرسالة الخاصة في الخادم")
+            if (delivered.id != localMsgId) {
+                messagingDao.deleteMessageById(localMsgId)
             }
+            messagingDao.insertMessage(delivered)
+            syncedMessage = delivered
+        }.onFailure { err ->
+            emitMessage(err.message ?: "تعذر حفظ الرسالة الخاصة في الخادم")
+        }
 
-            // Mirror to Firestore for matchmaker chats
-            if (conv.matchmakerId > 0L) {
-                FirestoreSyncManager.sendChatMessageToCloudAndLocal(
-                    conversation = conv,
-                    message = message,
-                    messagingDao = messagingDao
-                )
-            }
+        // Mirror to Firestore for matchmaker chats
+        if (conv.matchmakerId > 0L) {
+            FirestoreSyncManager.sendChatMessageToCloudAndLocal(
+                conversation = conv,
+                message = syncedMessage,
+                messagingDao = messagingDao
+            )
         }
     }
 
@@ -1486,8 +1701,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         val identity = getCurrentChatIdentity()
         if (identity == null) {
-            _showQuickLoginModal.value = true
+            if (!appRemoteConfig.value.allowQuickLogin && _session.value.role != UserRole.ADMIN) {
+                emitMessage("يرجى تسجيل الدخول بحسابك للمشاركة في الدردشة")
+            } else {
+                _showQuickLoginModal.value = true
+            }
             return
+        }
+
+        if (_session.value.role != UserRole.ADMIN) {
+            val cfg = appRemoteConfig.value
+            if (!cfg.liveChatEnabled) {
+                emitMessage("الدردشة المباشرة متوقفة مؤقتاً")
+                return
+            }
+            if (cfg.liveChatLocked) {
+                emitMessage("الدردشة في وضع القراءة فقط حالياً")
+                return
+            }
+            if (identity.uid in cfg.bannedUserIds) {
+                emitMessage("تعذر إرسال الرسالة في الوقت الحالي")
+                return
+            }
         }
 
         if (_isSendingLiveChat.value) return
@@ -1559,6 +1794,61 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
             result.onSuccess {
                 emitMessage("تم إرسال البلاغ للإدارة بنجاح، شكراً لمساهمتك في الحفاظ على أمان الدردشة")
+            }.onFailure {
+                emitMessage("تعذر إرسال البلاغ حالياً، يرجى المحاولة لاحقاً")
+            }
+        }
+    }
+
+    fun reportPrivateConversation(
+        conversationId: String,
+        targetUserId: String,
+        targetUserName: String,
+        reason: String
+    ) {
+        val identity = getCurrentChatIdentity()
+        val reporterId = identity?.uid ?: "anonymous_visitor"
+        val reporterName = identity?.displayName ?: "زائر"
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = SupabaseSyncManager.submitBlockOrReport(
+                reporterId = reporterId,
+                reporterName = reporterName,
+                targetUserId = targetUserId.ifBlank { conversationId },
+                targetUserName = targetUserName.ifBlank { "طرف المحادثة" },
+                messageId = conversationId,
+                actionType = "report",
+                reason = "بلاغ محادثة خاصة: $reason"
+            )
+            result.onSuccess {
+                emitMessage("تم استلام بلاغك بسرية تامة وسيتم مراجعته فوراً")
+            }.onFailure {
+                emitMessage("تعذر إرسال البلاغ حالياً، يرجى المحاولة لاحقاً")
+            }
+        }
+    }
+
+    fun reportMatchmakerProfile(
+        matchmakerId: Long,
+        matchmakerName: String,
+        reason: String
+    ) {
+        val identity = getCurrentChatIdentity()
+        val reporterId = identity?.uid ?: "anonymous_visitor"
+        val reporterName = identity?.displayName ?: "زائر"
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = SupabaseSyncManager.submitBlockOrReport(
+                reporterId = reporterId,
+                reporterName = reporterName,
+                targetUserId = "matchmaker_$matchmakerId",
+                targetUserName = matchmakerName,
+                messageId = "profile_$matchmakerId",
+                actionType = "report",
+                reason = "بلاغ ملف خطابة: $reason"
+            )
+            result.onSuccess {
+                emitMessage("تم إرسال البلاغ بنجاح وسيتم مراجعته بسرية تامة")
             }.onFailure {
                 emitMessage("تعذر إرسال البلاغ حالياً، يرجى المحاولة لاحقاً")
             }
@@ -1759,6 +2049,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun adminUpdateLauncherAlias(option: LauncherAliasOption) {
+        if (_session.value.role != UserRole.ADMIN) return
         viewModelScope.launch {
             val applied = FirestoreSyncManager.updateLauncherAliasInCloudAndLocal(getApplication(), option)
             if (applied) {
@@ -1766,6 +2057,174 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 emitMessage("تم حفظ خيار اسم الأيقونة (${option.labelArabic}) بنجاح")
             }
+        }
+    }
+
+    /**
+     * Silent live configuration update: persists to Firestore and reflects immediately
+     * for all users without displaying admin attribution.
+     */
+    fun adminUpdateRemoteConfig(
+        feedbackMessage: String = "تم حفظ وتطبيق التعديلات بنجاح",
+        transform: (com.example.data.model.AppRemoteConfig) -> com.example.data.model.AppRemoteConfig
+    ) {
+        if (_session.value.role != UserRole.ADMIN) return
+        viewModelScope.launch {
+            val updated = transform(appRemoteConfig.value)
+            FirestoreSyncManager.updateAppRemoteConfigInCloudAndLocal(updated)
+            if (feedbackMessage.isNotBlank()) {
+                emitMessage(feedbackMessage)
+            }
+        }
+    }
+
+    fun adminPublishListing(
+        listing: MarriageListingEntity,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (_session.value.role != UserRole.ADMIN) return
+        viewModelScope.launch {
+            val result = repository.adminCreateMarriageListing(listing)
+            result.onSuccess {
+                emitMessage("تم نشر عرض الزواج بنجاح")
+                onSuccess()
+            }.onFailure { err ->
+                emitMessage(err.message ?: "تعذر نشر العرض")
+            }
+        }
+    }
+
+    fun adminUpdateListing(
+        listing: MarriageListingEntity,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (_session.value.role != UserRole.ADMIN) return
+        viewModelScope.launch {
+            val result = repository.adminUpdateMarriageListing(listing)
+            result.onSuccess {
+                emitMessage("تم حفظ تعديلات العرض وتحديثه لدى الجميع")
+                onSuccess()
+            }.onFailure { err ->
+                emitMessage(err.message ?: "تعذر تحديث العرض")
+            }
+        }
+    }
+
+    fun adminToggleListingActive(listing: MarriageListingEntity) {
+        if (_session.value.role != UserRole.ADMIN) return
+        viewModelScope.launch {
+            val nextState = !listing.isActive
+            repository.toggleListingStatus(listing.id, nextState)
+            emitMessage(if (nextState) "تم إظهار العرض للجميع" else "تم إخفاء العرض من قائمة العروض")
+        }
+    }
+
+    fun adminToggleListingPinned(listingId: Long) {
+        if (_session.value.role != UserRole.ADMIN) return
+        val currentlyPinned = listingId in appRemoteConfig.value.pinnedListingIds
+        adminUpdateRemoteConfig(
+            feedbackMessage = if (currentlyPinned) "تم إلغاء تثبيت العرض" else "تم تثبيت العرض في صدارة الصفحة الرئيسية"
+        ) { cfg ->
+            val nextSet = if (currentlyPinned) cfg.pinnedListingIds - listingId else cfg.pinnedListingIds + listingId
+            cfg.copy(pinnedListingIds = nextSet)
+        }
+    }
+
+    fun adminToggleMatchmakerVerified(matchmaker: MatchmakerEntity) {
+        if (_session.value.role != UserRole.ADMIN) return
+        viewModelScope.launch {
+            val nextVerified = !matchmaker.isVerified
+            repository.adminSetMatchmakerVerified(matchmaker, nextVerified)
+            emitMessage(
+                if (nextVerified) "تم توثيق حساب ${matchmaker.fullName}"
+                else "تم إلغاء شارة التوثيق عن ${matchmaker.fullName}"
+            )
+        }
+    }
+
+    fun adminToggleFeaturedMatchmaker(matchmaker: MatchmakerEntity) {
+        if (_session.value.role != UserRole.ADMIN) return
+        val isCurrentlyFeatured = appRemoteConfig.value.featuredMatchmakerId == matchmaker.id
+        adminUpdateRemoteConfig(
+            feedbackMessage = if (isCurrentlyFeatured) {
+                "تم إلغاء تمييز ${matchmaker.fullName}"
+            } else {
+                "تم تمييز ${matchmaker.fullName} في صدارة الدليل"
+            }
+        ) { cfg ->
+            cfg.copy(featuredMatchmakerId = if (isCurrentlyFeatured) 0L else matchmaker.id)
+        }
+    }
+
+    fun adminUpdateInquiryStatus(inquiryId: Long, status: String) {
+        if (_session.value.role != UserRole.ADMIN) return
+        viewModelScope.launch {
+            repository.updateInquiryStatus(inquiryId, status)
+            emitMessage("تم تحديث حالة الطلب إلى: $status")
+        }
+    }
+
+    fun adminDeleteInquiry(inquiryId: Long) {
+        if (_session.value.role != UserRole.ADMIN) return
+        viewModelScope.launch {
+            repository.deleteInquiry(inquiryId)
+            emitMessage("تم حذف الطلب بنجاح")
+        }
+    }
+
+    fun adminDeletePublicChatMessage(messageId: String) {
+        if (_session.value.role != UserRole.ADMIN) return
+        viewModelScope.launch {
+            _rawLiveChatMessages.value = _rawLiveChatMessages.value.filterNot { it.id == messageId }
+            val result = SupabaseSyncManager.deletePublicChatMessage(messageId)
+            result.onSuccess {
+                emitMessage("تم حذف الرسالة من الدردشة للجميع")
+            }.onFailure { err ->
+                emitMessage(err.message ?: "تعذر حذف الرسالة من الخادم")
+                refreshLiveChatMessages(silent = true)
+            }
+        }
+    }
+
+    fun adminClearAllPublicChatMessages() {
+        if (_session.value.role != UserRole.ADMIN) return
+        viewModelScope.launch {
+            _rawLiveChatMessages.value = emptyList()
+            val result = SupabaseSyncManager.clearAllPublicChatMessages()
+            result.onSuccess {
+                emitMessage("تم تنظيف سجل الدردشة المباشرة بالكامل")
+            }.onFailure { err ->
+                emitMessage(err.message ?: "تعذر تنظيف الدردشة")
+                refreshLiveChatMessages(silent = true)
+            }
+        }
+    }
+
+    fun adminBanUserGlobally(userId: String, displayName: String) {
+        if (_session.value.role != UserRole.ADMIN) return
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank() || cleanUid == "admin_official") return
+        val cleanName = displayName.trim().ifBlank { cleanUid }
+        adminUpdateRemoteConfig(
+            feedbackMessage = "تم حظر العضو ($cleanName) من إرسال الرسائل على مستوى التطبيق"
+        ) { cfg ->
+            cfg.copy(
+                bannedUserIds = cfg.bannedUserIds + cleanUid,
+                bannedUserNames = cfg.bannedUserNames + (cleanUid to cleanName)
+            )
+        }
+    }
+
+    fun adminUnbanUserGlobally(userId: String) {
+        if (_session.value.role != UserRole.ADMIN) return
+        val cleanUid = userId.trim()
+        adminUpdateRemoteConfig(
+            feedbackMessage = "تم رفع الحظر عن العضو بنجاح"
+        ) { cfg ->
+            cfg.copy(
+                bannedUserIds = cfg.bannedUserIds - cleanUid,
+                bannedUserNames = cfg.bannedUserNames - cleanUid
+            )
         }
     }
 

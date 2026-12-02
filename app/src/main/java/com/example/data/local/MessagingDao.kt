@@ -70,4 +70,7 @@ interface MessagingDao {
 
     @Query("UPDATE chat_messages SET status = 'read' WHERE conversationId = :conversationId AND senderId != :readerUid AND status != 'read'")
     suspend fun markIncomingMessagesAsReadByUid(conversationId: String, readerUid: String)
+
+    @Query("DELETE FROM chat_messages WHERE id = :messageId")
+    suspend fun deleteMessageById(messageId: String)
 }
