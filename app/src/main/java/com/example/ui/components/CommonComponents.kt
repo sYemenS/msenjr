@@ -80,7 +80,10 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import com.example.data.model.ListingWithMatchmaker
 import com.example.data.model.MatchmakerEntity
 import com.example.data.model.formatShortCountryName
@@ -376,6 +379,10 @@ fun MatchmakerAvatar(
                         .data(cleanAvatar)
                         .crossfade(true)
                         .size(targetSizePx)
+                        .scale(Scale.FILL)
+                        .precision(Precision.INEXACT)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
                         .build()
                 }
                 Text(

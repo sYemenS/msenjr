@@ -49,6 +49,12 @@ class MatchmakerRepository(
     val allInquiriesAdmin: Flow<List<DirectInquiryEntity>> =
         directInquiryDao.getAllInquiriesAdmin().distinctUntilChanged()
 
+    val activeListingsCount: Flow<Int> =
+        marriageListingDao.getActiveListingsCount().distinctUntilChanged()
+
+    val matchmakersCount: Flow<Int> =
+        matchmakerDao.getMatchmakersCount().distinctUntilChanged()
+
     suspend fun upsertListingsBatch(listings: List<MarriageListingEntity>) = withContext(Dispatchers.IO) {
         if (listings.isNotEmpty()) {
             marriageListingDao.insertAll(listings)
@@ -62,19 +68,19 @@ class MatchmakerRepository(
     }
 
     fun getInquiriesForMatchmaker(matchmakerId: Long): Flow<List<DirectInquiryEntity>> {
-        return directInquiryDao.getInquiriesForMatchmaker(matchmakerId)
+        return directInquiryDao.getInquiriesForMatchmaker(matchmakerId).distinctUntilChanged()
     }
 
     fun getInquiriesByIds(ids: List<Long>): Flow<List<DirectInquiryEntity>> {
-        return directInquiryDao.getInquiriesByIds(ids)
+        return directInquiryDao.getInquiriesByIds(ids).distinctUntilChanged()
     }
 
     fun getListingsForMatchmaker(matchmakerId: Long): Flow<List<ListingWithMatchmaker>> {
-        return marriageListingDao.getListingsByMatchmaker(matchmakerId)
+        return marriageListingDao.getListingsByMatchmaker(matchmakerId).distinctUntilChanged()
     }
 
     fun observeMatchmakerById(id: Long): Flow<MatchmakerEntity?> {
-        return matchmakerDao.observeMatchmakerById(id)
+        return matchmakerDao.observeMatchmakerById(id).distinctUntilChanged()
     }
 
     suspend fun getMatchmakerById(id: Long): MatchmakerEntity? = withContext(Dispatchers.IO) {
@@ -86,7 +92,7 @@ class MatchmakerRepository(
     }
 
     fun getListingById(id: Long): Flow<ListingWithMatchmaker?> {
-        return marriageListingDao.getListingByIdWithMatchmaker(id)
+        return marriageListingDao.getListingByIdWithMatchmaker(id).distinctUntilChanged()
     }
 
     /**
@@ -425,7 +431,7 @@ class MatchmakerRepository(
 
     // Reviews & Testimonials
     fun getReviewsForMatchmaker(matchmakerId: Long): Flow<List<MatchmakerReviewEntity>> {
-        return matchmakerReviewDao.getReviewsForMatchmaker(matchmakerId)
+        return matchmakerReviewDao.getReviewsForMatchmaker(matchmakerId).distinctUntilChanged()
     }
 
     suspend fun addReview(review: MatchmakerReviewEntity): Long = withContext(Dispatchers.IO) {

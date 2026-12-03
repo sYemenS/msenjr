@@ -147,7 +147,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         .flatMapLatest { ids ->
             if (ids.isEmpty()) flowOf(emptyList())
             else repository.getInquiriesByIds(ids.toList())
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val bookmarkedListings: StateFlow<List<ListingWithMatchmaker>> = combine(
         allActiveListings,
@@ -159,7 +161,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Statistics for badges & hero banners
+    // Statistics for badges & hero banners (lightweight deduplicated counts prevent unnecessary FeedScreen recompositions)
+    val activeListingsCount: StateFlow<Int> = repository.activeListingsCount
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val matchmakersCount: StateFlow<Int> = repository.matchmakersCount
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
     val statsSuccessMatches: StateFlow<Int> = allMatchmakers.map { list ->
         list.sumOf { it.totalSuccessMatches }
     }
@@ -203,7 +213,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _feedSearch
     ) { country, city, gender, marital, search ->
         Tuple5(country, city, gender, marital, search)
-    }
+    }.distinctUntilChanged()
 
     // Filtered Listings for Feed (silently elevates pinned listings to top)
     val filteredListings: StateFlow<List<ListingWithMatchmaker>> = combine(
@@ -356,11 +366,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _quickChatUser
     ) { sess, mm, quick ->
         resolveChatIdentity(sess, mm, quick)
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        resolveChatIdentity(_session.value, _currentMatchmaker.value, _quickChatUser.value)
-    )
+    }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            resolveChatIdentity(_session.value, _currentMatchmaker.value, _quickChatUser.value)
+        )
 
     val userConversations: StateFlow<List<ConversationEntity>> = combine(
         _session,
@@ -396,7 +408,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 messagingDao.getAllConversations()
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _archivedConversationIds = MutableStateFlow<Set<String>>(
         prefs.getStringSet(KEY_ARCHIVED_CONVERSATION_IDS, emptySet())?.toSet() ?: emptySet()
@@ -436,19 +450,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 unreadCountForUser(conv, sess, mm, identity.uid)
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+    }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val activeConversation: StateFlow<ConversationEntity?> = _activeConversationId
         .flatMapLatest { convId ->
             if (convId.isNullOrBlank()) flowOf(null)
             else messagingDao.observeConversationById(convId)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val activeConversationMessages: StateFlow<List<ChatMessageEntity>> = _activeConversationId
         .flatMapLatest { convId ->
             if (convId.isNullOrBlank()) flowOf(emptyList())
             else messagingDao.getMessagesForConversation(convId)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _showQuickLoginModal = MutableStateFlow(false)
     val showQuickLoginModal: StateFlow<Boolean> = _showQuickLoginModal.asStateFlow()
@@ -467,7 +487,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     ) { messages, blocked ->
         if (blocked.isEmpty()) messages
         else messages.filterNot { it.senderId in blocked }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _isLoadingLiveChat = MutableStateFlow(false)
     val isLoadingLiveChat: StateFlow<Boolean> = _isLoadingLiveChat.asStateFlow()

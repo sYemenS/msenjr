@@ -1,5 +1,5 @@
 # =============================================================================
-# ProGuard / R8 Rules for خطابات الوطن العربي (Fast Release Minification)
+# ProGuard / R8 Rules for خطابات الوطن العربي (Release Minification & Shrinking)
 # =============================================================================
 
 # Preserve stack trace metadata, annotations, and generic signatures
@@ -13,23 +13,39 @@
 }
 
 # =============================================================================
-# Application Data Models, Room Local DB, Remote Sync & Billing
+# Application Entrypoints, BuildConfig, Data Models, Supabase & Billing
 # =============================================================================
+-keep class com.example.KhatabatApplication { *; }
+-keep class com.example.BuildConfig { *; }
 -keep class com.example.data.model.** { *; }
 -keep class com.example.data.local.** { *; }
 -keep class com.example.data.remote.** { *; }
 -keep class com.example.data.billing.** { *; }
 
-# Keep Room Database & generated *_Impl classes
+# =============================================================================
+# Room Local Database (Entities, DAOs, Relations, Generated *_Impl classes)
+# =============================================================================
 -keep class * extends androidx.room.RoomDatabase { *; }
+-keep class * extends androidx.room.RoomDatabase$Callback { *; }
+-keep class * implements androidx.room.RoomOpenHelper$Delegate { *; }
 -keep @androidx.room.Entity class * { *; }
 -keep @androidx.room.Dao interface * { *; }
--keep class * implements androidx.room.RoomOpenHelper$Delegate { *; }
+-keep class com.example.data.local.*_Impl { *; }
+-keepclassmembers class * {
+    @androidx.room.Embedded <fields>;
+    @androidx.room.Relation <fields>;
+    @androidx.room.ColumnInfo <fields>;
+    @androidx.room.PrimaryKey <fields>;
+}
 -dontwarn androidx.room.paging.**
+-dontwarn androidx.sqlite.**
 
 # =============================================================================
-# OkHttp / Okio
+# Supabase REST/Storage Networking (OkHttp / Okio / org.json)
 # =============================================================================
+-keep class com.example.data.remote.SupabaseSyncManager { *; }
+-keep class org.json.** { *; }
+-dontwarn org.json.**
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn org.conscrypt.**
@@ -39,8 +55,14 @@
 -dontwarn org.codehaus.mojo.animal_sniffer.IgnoreJRERequirement
 
 # =============================================================================
-# Firebase (Firestore & Auth) - consumer AAR rules already cover internals;
-# keep custom Firestore annotated members only so R8 shrinks fast & cleanly.
+# Coil Image Loader & Global Disk/Memory Cache
+# =============================================================================
+-keep class * implements coil.ImageLoaderFactory { *; }
+-keep class coil.util.** { *; }
+-dontwarn coil.**
+
+# =============================================================================
+# Firebase (Firestore & Auth)
 # =============================================================================
 -keepclassmembers class * {
     @com.google.firebase.firestore.* <fields>;
@@ -58,12 +80,6 @@
 -keep class com.android.billingclient.** { *; }
 -keep class com.android.vending.billing.** { *; }
 -dontwarn com.android.billingclient.**
-
-# =============================================================================
-# org.json
-# =============================================================================
--keep class org.json.** { *; }
--dontwarn org.json.**
 
 # =============================================================================
 # Kotlin Coroutines

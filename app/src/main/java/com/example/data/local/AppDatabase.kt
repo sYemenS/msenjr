@@ -5,6 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.ChatMessageEntity
 import com.example.data.model.ConversationEntity
@@ -118,10 +119,12 @@ abstract class AppDatabase : RoomDatabase() {
                             // Populate default matchmakers, listings, inquiries and reviews on database creation
                             scope.launch(Dispatchers.IO) {
                                 INSTANCE?.let { database ->
-                                    database.matchmakerDao().insertAll(SeedData.initialMatchmakers)
-                                    database.marriageListingDao().insertAll(SeedData.initialListings)
-                                    database.directInquiryDao().insertAll(SeedData.initialInquiries)
-                                    database.matchmakerReviewDao().insertAll(SeedData.initialReviews)
+                                    database.withTransaction {
+                                        database.matchmakerDao().insertAll(SeedData.initialMatchmakers)
+                                        database.marriageListingDao().insertAll(SeedData.initialListings)
+                                        database.directInquiryDao().insertAll(SeedData.initialInquiries)
+                                        database.matchmakerReviewDao().insertAll(SeedData.initialReviews)
+                                    }
                                 }
                             }
                         }

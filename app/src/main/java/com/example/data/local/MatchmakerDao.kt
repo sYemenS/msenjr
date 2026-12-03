@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import com.example.data.model.MatchmakerEntity
 import kotlinx.coroutines.flow.Flow
@@ -52,4 +53,19 @@ interface MatchmakerDao {
 
     @Query("DELETE FROM matchmakers")
     suspend fun deleteAllMatchmakers()
+
+    @Transaction
+    suspend fun syncBatch(
+        toUpsert: List<MatchmakerEntity>,
+        toDeleteIds: List<Long> = emptyList()
+    ) {
+        if (toUpsert.isNotEmpty()) {
+            insertAll(toUpsert)
+        }
+        if (toDeleteIds.isNotEmpty()) {
+            toDeleteIds.distinct().chunked(500).forEach { chunk ->
+                deleteByIds(chunk)
+            }
+        }
+    }
 }

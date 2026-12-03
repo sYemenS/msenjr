@@ -108,8 +108,8 @@ fun FeedScreen(
 ) {
     val context = LocalContext.current
     val listings by viewModel.filteredListings.collectAsStateWithLifecycle()
-    val allActiveListings by viewModel.allActiveListings.collectAsStateWithLifecycle()
-    val allMatchmakers by viewModel.allMatchmakers.collectAsStateWithLifecycle()
+    val activeListingsCount by viewModel.activeListingsCount.collectAsStateWithLifecycle()
+    val matchmakersCount by viewModel.matchmakersCount.collectAsStateWithLifecycle()
     val successMatchesCount by viewModel.statsSuccessMatches.collectAsStateWithLifecycle()
     val bookmarkedIds by viewModel.bookmarkedIds.collectAsStateWithLifecycle()
     val onlyFavorites by viewModel.feedOnlyFavorites.collectAsStateWithLifecycle()
@@ -554,8 +554,8 @@ fun FeedScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    HeroStatItem("${allMatchmakers.size}+", "خطّابة معتمدة", Modifier.weight(1f))
-                                    HeroStatItem("${allActiveListings.size}+", "عرض زواج نشط", Modifier.weight(1f))
+                                    HeroStatItem("${matchmakersCount}+", "خطّابة معتمدة", Modifier.weight(1f))
+                                    HeroStatItem("${activeListingsCount}+", "عرض زواج نشط", Modifier.weight(1f))
                                     HeroStatItem("${successMatchesCount}+", "حالة توفيق ناجحة", Modifier.weight(1f))
                                 }
 
@@ -654,8 +654,12 @@ fun FeedScreen(
                     key = { it.listing.id },
                     contentType = { "listing_card" }
                 ) { item ->
-                    val isFav = bookmarkedIds.contains(item.listing.id)
-                    val isPinned = item.listing.id in remoteConfig.pinnedListingIds
+                    val isFav = remember(bookmarkedIds, item.listing.id) {
+                        bookmarkedIds.contains(item.listing.id)
+                    }
+                    val isPinned = remember(remoteConfig.pinnedListingIds, item.listing.id) {
+                        item.listing.id in remoteConfig.pinnedListingIds
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         ListingCard(
                             item = item,
@@ -776,30 +780,33 @@ fun FeedScreen(
             )
         }
 
-        if (showAdminPublishListing) {
-            com.example.ui.screens.admin.AdminListingEditorDialog(
-                initialListing = null,
-                matchmakers = allMatchmakers,
-                onDismiss = { showAdminPublishListing = false },
-                onSave = { newListing ->
-                    viewModel.adminPublishListing(newListing) {
-                        showAdminPublishListing = false
+        if (showAdminPublishListing || adminEditingListing != null) {
+            val allMatchmakers by viewModel.allMatchmakers.collectAsStateWithLifecycle()
+            if (showAdminPublishListing) {
+                com.example.ui.screens.admin.AdminListingEditorDialog(
+                    initialListing = null,
+                    matchmakers = allMatchmakers,
+                    onDismiss = { showAdminPublishListing = false },
+                    onSave = { newListing ->
+                        viewModel.adminPublishListing(newListing) {
+                            showAdminPublishListing = false
+                        }
                     }
-                }
-            )
-        }
+                )
+            }
 
-        adminEditingListing?.let { editing ->
-            com.example.ui.screens.admin.AdminListingEditorDialog(
-                initialListing = editing,
-                matchmakers = allMatchmakers,
-                onDismiss = { adminEditingListing = null },
-                onSave = { updated ->
-                    viewModel.adminUpdateListing(updated) {
-                        adminEditingListing = null
+            adminEditingListing?.let { editing ->
+                com.example.ui.screens.admin.AdminListingEditorDialog(
+                    initialListing = editing,
+                    matchmakers = allMatchmakers,
+                    onDismiss = { adminEditingListing = null },
+                    onSave = { updated ->
+                        viewModel.adminUpdateListing(updated) {
+                            adminEditingListing = null
+                        }
                     }
-                }
-            )
+                )
+            }
         }
 
         adminDeletingListing?.let { item ->

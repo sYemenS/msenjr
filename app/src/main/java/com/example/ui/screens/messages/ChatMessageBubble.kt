@@ -35,7 +35,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import com.example.data.model.ChatMessageCodec
 import com.example.data.model.ChatMessageEntity
 import com.example.ui.theme.CardBorder
@@ -142,12 +145,19 @@ fun ChatMessageBubble(
                             }
                             .testTag("chat_photo_${message.id}")
                     ) {
-                        SubcomposeAsyncImage(
-                            model = ImageRequest.Builder(context)
+                        val chatThumbRequest = remember(decodedImageUrl, context) {
+                            ImageRequest.Builder(context)
                                 .data(decodedImageUrl)
                                 .crossfade(true)
                                 .size(640)
-                                .build(),
+                                .scale(Scale.FILL)
+                                .precision(Precision.INEXACT)
+                                .memoryCachePolicy(CachePolicy.ENABLED)
+                                .diskCachePolicy(CachePolicy.ENABLED)
+                                .build()
+                        }
+                        SubcomposeAsyncImage(
+                            model = chatThumbRequest,
                             contentDescription = "صورة مرسلة في المحادثة",
                             contentScale = ContentScale.Crop,
                             loading = {

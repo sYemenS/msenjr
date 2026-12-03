@@ -345,19 +345,14 @@ object FirestoreSyncManager {
                             }
                         }
 
-                        // Single batch upsert & batch delete in Room to avoid per-row invalidation storms
-                        if (toUpsert.isNotEmpty()) {
-                            matchmakerDao.insertAll(toUpsert)
-                        }
+                        // Single atomic batch transaction in Room to avoid per-row invalidation storms
                         if (removedUsernames.isNotEmpty()) {
                             for (uname in removedUsernames) {
                                 matchmakerDao.getMatchmakerByUsername(uname)?.let { toDeleteIds.add(it.id) }
                             }
                         }
-                        if (toDeleteIds.isNotEmpty()) {
-                            toDeleteIds.distinct().chunked(500).forEach { chunk ->
-                                matchmakerDao.deleteByIds(chunk)
-                            }
+                        if (toUpsert.isNotEmpty() || toDeleteIds.isNotEmpty()) {
+                            matchmakerDao.syncBatch(toUpsert, toDeleteIds)
                         }
                     }
                 }
@@ -431,14 +426,9 @@ object FirestoreSyncManager {
                             }
                         }
 
-                        // Single batch upsert & batch delete in Room instead of 670 individual writes
-                        if (toUpsert.isNotEmpty()) {
-                            listingDao.insertAll(toUpsert)
-                        }
-                        if (toDeleteIds.isNotEmpty()) {
-                            toDeleteIds.distinct().chunked(500).forEach { chunk ->
-                                listingDao.deleteByIds(chunk)
-                            }
+                        // Single atomic batch transaction in Room instead of per-row writes
+                        if (toUpsert.isNotEmpty() || toDeleteIds.isNotEmpty()) {
+                            listingDao.syncBatch(toUpsert, toDeleteIds)
                         }
                     }
                 }

@@ -61,4 +61,19 @@ interface MarriageListingDao {
 
     @Query("SELECT * FROM marriage_listings WHERE matchmakerId = :matchmakerId AND isActive = 1")
     suspend fun getActiveListingsByMatchmakerSync(matchmakerId: Long): List<MarriageListingEntity>
+
+    @Transaction
+    suspend fun syncBatch(
+        toUpsert: List<MarriageListingEntity>,
+        toDeleteIds: List<Long> = emptyList()
+    ) {
+        if (toUpsert.isNotEmpty()) {
+            insertAll(toUpsert)
+        }
+        if (toDeleteIds.isNotEmpty()) {
+            toDeleteIds.distinct().chunked(500).forEach { chunk ->
+                deleteByIds(chunk)
+            }
+        }
+    }
 }
